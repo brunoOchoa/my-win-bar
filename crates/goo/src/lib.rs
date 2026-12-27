@@ -223,7 +223,7 @@ fn even(c: &Contour) -> Contour {
     // Of all the places where it crosses the middle, the highest.
     let cross = |i: usize| {
         let (a, b) = (c[i], c[(i + 1) % n]);
-        ((a.0 <= mid) != (b.0 <= mid)).then(|| a.1 + (b.1 - a.1) * (mid - a.0) / (b.0 - a.0))
+        ((a.0 <= mid) != (b.0 <= mid)).then_some(a.1 + (b.1 - a.1) * (mid - a.0) / (b.0 - a.0))
     };
     let Some((first, y)) = (0..n).filter_map(|i| Some((i, cross(i)?))).min_by(|a, b| a.1.total_cmp(&b.1)) else { return vec![c[0]; POINTS] };
     let mut line = vec![(mid, y)];
