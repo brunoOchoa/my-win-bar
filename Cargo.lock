@@ -118,6 +118,7 @@ dependencies = [
 name = "smooth-compose"
 version = "0.6.0"
 dependencies = [
+ "smooth-goo",
  "smooth-motion",
  "smooth-shapes",
  "windows",
@@ -134,6 +135,10 @@ dependencies = [
  "smooth-shapes",
  "toml 0.9.12+spec-1.1.0",
 ]
+
+[[package]]
+name = "smooth-goo"
+version = "0.6.0"
 
 [[package]]
 name = "smooth-motion"

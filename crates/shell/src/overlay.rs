@@ -153,6 +153,8 @@ pub struct Overlay {
     /// What takes each of them over the edge and back.
     carriers: Vec<(Island, Carrier)>,
     pop: Option<Surface>,
+    /// The island it dripped out of.
+    born: Option<Island>,
     sheet: Option<Surface>,
     menu: Option<Surface>,
     tip: Option<Surface>,
@@ -221,6 +223,7 @@ impl Overlay {
             bar: vec![],
             carriers: vec![],
             pop: None,
+            born: None,
             sheet: None,
             menu: None,
             tip: None,
@@ -418,8 +421,19 @@ impl Overlay {
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };
-        let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, edge)];
-        for (slot, want, anchor) in slots {
+        // A panel over the bar drips out of the island it was called from.
+        let sides = self.side;
+        let bar = &self.bar;
+        let owner = |p: &Panel| places.iter().find(|(i, r)| sides.shows(*i) && r.contains(p.from.cx(), p.from.cy())).map(|p| p.0).filter(|_| !matches!(p.what, What::Windows(_)));
+        let glass = |i: Option<Island>| bar.iter().find(|b| Some(b.0) == i && sides.shows(b.0)).map(|b| &b.1.glass);
+        let was = std::mem::replace(&mut self.born, panel.as_ref().filter(|p| grown.is_none() && !in_the_middle(&p.what)).and_then(owner));
+        let slots = [
+            (&mut self.pop, floating(&panel, false), edge, true),
+            (&mut self.sheet, floating(&panel, true), (0.5, 0.5), false),
+            (&mut self.menu, menu, (0.0, 0.0), false),
+            (&mut self.tip, tip, edge, false),
+        ];
+        for (slot, want, anchor, drips) in slots {
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
                     let r = rect_of(&p);
@@ -438,12 +452,21 @@ impl Overlay {
                         _ => (p.from.cx(), if bottom { r.bottom() } else { r.y }),
                     };
                     let time = if p.what == What::Switcher { motion.popover().mul_f32(0.6) } else { motion.popover() };
-                    s.glass.pop_in((at.0 * self.scale, at.1 * self.scale), time)?;
+                    let from = glass(self.born).filter(|_| drips && !motion.drip(false).is_zero());
+                    let dripped = from.is_some_and(|g| s.glass.drip(g, &self.bars, self.scale, motion.drip(false)).is_ok());
+                    if !dripped {
+                        s.glass.dry();
+                        s.glass.pop_in((at.0 * self.scale, at.1 * self.scale), time)?;
+                    }
                     *slot = Some(s);
                 }
                 (Some(_), None) => {
                     let s = slot.take().unwrap();
-                    s.glass.pop_out(motion.popover().mul_f32(0.8))?;
+                    let into = glass(was).filter(|_| drips && !motion.drip(true).is_zero());
+                    if !into.is_some_and(|g| s.glass.drain(g, &self.bars, self.scale, motion.drip(true)).is_ok()) {
+                        s.glass.dry();
+                        s.glass.pop_out(motion.popover().mul_f32(0.8))?;
+                    }
                     self.leaving.push((s, None));
                 }
                 (None, None) => {}

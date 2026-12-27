@@ -13,6 +13,7 @@ authors = ["Smooth contributors"]
 smooth-shapes = { path = "crates/shapes" }
 smooth-core = { path = "crates/core" }
 smooth-motion = { path = "crates/motion" }
+smooth-goo = { path = "crates/goo" }
 smooth-compose = { path = "crates/compose" }
 smooth-platform = { path = "crates/platform" }
 serde = { version = "1", features = ["derive"] }

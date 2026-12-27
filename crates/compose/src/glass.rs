@@ -4,6 +4,7 @@
 //! compositor, and everything else is an expression of them, so no part can lag behind another.
 use crate::effect::Effect;
 use crate::gfx::Gfx;
+use crate::goo::Goo;
 use smooth_motion::{Animated, Spring};
 use smooth_shapes::color::{Color, Palette};
 use smooth_shapes::{rect, Rect};
@@ -86,14 +87,46 @@ pub struct Shape {
     pub radius: f32,
 }
 
+/// Everything of a glass but its content. It is out of sight while liquid takes its place.
+pub(crate) struct Chrome {
+    pub backdrop: SpriteVisual,
+    pub tint: SpriteVisual,
+    pub shadow: SpriteVisual,
+    pub rim: ShapeVisual,
+    hidden: Cell<u32>,
+}
+/// Keeps a chrome out of sight for as long as it lives.
+pub(crate) struct Bare(Rc<Chrome>);
+impl Bare {
+    pub fn new(c: &Rc<Chrome>) -> Bare {
+        c.hidden.set(c.hidden.get() + 1);
+        c.apply();
+        Bare(c.clone())
+    }
+}
+impl Drop for Bare {
+    fn drop(&mut self) {
+        self.0.hidden.set(self.0.hidden.get() - 1);
+        self.0.apply();
+    }
+}
+impl Chrome {
+    fn apply(&self) {
+        let on = self.hidden.get() == 0;
+        for v in [&self.backdrop, &self.tint, &self.shadow] {
+            let _ = v.SetIsVisible(on);
+        }
+        let _ = self.rim.SetIsVisible(on);
+    }
+}
+
 pub struct Glass {
     gfx: Rc<Gfx>,
     pub root: ContainerVisual,
     props: CompositionPropertySet,
-    backdrop: SpriteVisual,
-    tint: SpriteVisual,
-    shadow: SpriteVisual,
-    rim: ShapeVisual,
+    chrome: Rc<Chrome>,
+    /// While it is liquid.
+    goo: RefCell<Option<Goo>>,
     /// Clipped to the shape; its origin is the overlay's origin.
     pub content: ContainerVisual,
     /// Not clipped; its origin is the overlay's origin too.
@@ -168,10 +201,8 @@ impl Glass {
             gfx: gfx.clone(),
             root,
             props,
-            backdrop,
-            tint,
-            shadow,
-            rim,
+            chrome: Rc::new(Chrome { backdrop, tint, shadow, rim, hidden: Cell::new(0) }),
+            goo: RefCell::new(None),
             content,
             above,
             anchor: Cell::new((0.0, 0.0)),
@@ -190,7 +221,7 @@ impl Glass {
         let v = self.gfx.compositor.CreateSpriteVisual()?;
         v.StartAnimation(h!("Offset"), &self.expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
         v.StartAnimation(h!("Size"), &self.expr(h!("Vector2(g.w, g.h)"))?)?;
-        self.backdrop.Parent()?.Children()?.InsertAbove(&v, &self.backdrop)?;
+        self.chrome.backdrop.Parent()?.Children()?.InsertAbove(&v, &self.chrome.backdrop)?;
         self.frost.replace(Some(v));
         Ok(())
     }
@@ -211,13 +242,13 @@ impl Glass {
                     let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.55 } else { 1.35 });
                     let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
                     brush.SetSourceParameter(h!("behind"), &behind)?;
-                    self.backdrop.SetBrush(&brush)?;
+                    self.chrome.backdrop.SetBrush(&brush)?;
                 } else {
-                    self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
+                    self.chrome.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
                 }
             }
-            Backdrop::Wallpaper(b) => self.backdrop.SetBrush(b)?,
-            Backdrop::Solid => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
+            Backdrop::Wallpaper(b) => self.chrome.backdrop.SetBrush(b)?,
+            Backdrop::Solid => self.chrome.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
         }
         if let Some(f) = &*self.frost.borrow() {
             let live = matches!(s.backdrop, Backdrop::Live);
@@ -232,37 +263,37 @@ impl Glass {
         // The wallpaper is drawn as if the sprite were the whole screen.
         let expr = |e: &HSTRING| self.expr(e);
         if let Backdrop::Wallpaper(_) = s.backdrop {
-            self.backdrop.StopAnimation(h!("Offset"))?;
-            self.backdrop.StopAnimation(h!("Size"))?;
-            self.backdrop.SetOffset(Vector3::default())?;
-            self.backdrop.SetSize(self.rim.Size()?)?;
+            self.chrome.backdrop.StopAnimation(h!("Offset"))?;
+            self.chrome.backdrop.StopAnimation(h!("Size"))?;
+            self.chrome.backdrop.SetOffset(Vector3::default())?;
+            self.chrome.backdrop.SetSize(self.chrome.rim.Size()?)?;
         } else {
-            self.backdrop.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
-            self.backdrop.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
+            self.chrome.backdrop.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
+            self.chrome.backdrop.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
         }
         let tint = c.CreateLinearGradientBrush()?;
         tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         tint.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
         tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.tint.0))?)?;
         tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
-        self.tint.SetBrush(&tint)?;
+        self.chrome.tint.SetBrush(&tint)?;
 
         let rim = c.CreateLinearGradientBrush()?;
         rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
         rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
         rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
-        self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
+        self.chrome.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
 
-        self.shadow.SetBrush(&s.shadow)?;
+        self.chrome.shadow.SetBrush(&s.shadow)?;
         let r = s.shadow_reach;
-        self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
-        self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
+        self.chrome.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
+        self.chrome.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
     }
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
         let s = Vector2 { X: w, Y: h };
-        self.rim.SetSize(s)?;
+        self.chrome.rim.SetSize(s)?;
         self.content.Parent()?.cast::<Visual>()?.SetSize(s)
     }
 
@@ -297,6 +328,10 @@ impl Glass {
     pub fn move_to(&self, s: Shape, spring: Option<Spring>) -> Result<()> {
         let now = Instant::now();
         let target = self.numbers(s);
+        // Liquid runs to where it was sent. If that is no longer the place, the glass goes on by itself.
+        if self.goo.borrow().is_some() && self.values.borrow().iter().zip(target).any(|(a, t)| a.target() != t) {
+            self.dry();
+        }
         let mut vals = self.values.borrow_mut();
         for (i, a) in vals.iter_mut().enumerate() {
             if a.target() == target[i] && (spring.is_some() || a.settled(now)) {
@@ -339,7 +374,9 @@ impl Glass {
     pub fn hide(&self) -> Result<()> {
         self.visible.set(false);
         self.fade_until.set(None);
-        self.root.SetIsVisible(false)
+        self.root.SetIsVisible(false)?;
+        self.dry();
+        Ok(())
     }
     /// Give way a little under the finger.
     pub fn press(&self, down: bool, on: Option<Spring>) -> Result<()> {
@@ -385,12 +422,58 @@ impl Glass {
         fade(&self.root, None, 0.0, time, Duration::ZERO)?;
         zoom(&self.root, None, 0.96, time)
     }
+    /// Drip out of another glass. `under` is the layer in which the liquid flows, below what is in that glass.
+    pub fn drip(&self, from: &Glass, under: &ContainerVisual, scale: f32, time: Duration) -> Result<()> {
+        self.show()?;
+        let goo = Goo::new(&self.gfx, [&self.chrome, &from.chrome], from.target(), self.target(), false, scale, time)?;
+        under.Children()?.InsertAtBottom(&goo.visual)?;
+        let clip = goo.clip()?;
+        self.goo.replace(Some(goo));
+        self.root.SetClip(&clip)?;
+        for v in [&self.content, &self.above] {
+            fade(v, Some(0.0), 1.0, time.mul_f32(0.34), time.mul_f32(0.21))?;
+        }
+        Ok(())
+    }
+    /// Be drawn back into it, from wherever the liquid is.
+    pub fn drain(&self, into: &Glass, under: &ContainerVisual, scale: f32, time: Duration) -> Result<()> {
+        let now = self.goo.borrow().as_ref().map_or_else(|| self.target(), |g| g.shape(Instant::now()));
+        let goo = Goo::new(&self.gfx, [&self.chrome, &into.chrome], into.target(), now, true, scale, time)?;
+        under.Children()?.InsertAtBottom(&goo.visual)?;
+        let clip = goo.clip()?;
+        self.goo.replace(Some(goo));
+        self.root.SetClip(&clip)?;
+        self.visible.set(false);
+        self.fade_until.set(Some(Instant::now() + time));
+        for v in [&self.content, &self.above] {
+            fade(v, None, 0.0, time.mul_f32(0.35), Duration::ZERO)?;
+        }
+        Ok(())
+    }
+    /// Be glass again, at once.
+    pub fn dry(&self) {
+        if self.goo.take().is_some() {
+            let _ = self.root.SetClip(None);
+            for v in [&self.content, &self.above] {
+                let _ = put(v, h!("Opacity"), 1.0);
+            }
+        }
+    }
     /// On its way out, but still to be seen.
     pub fn leaving(&self) -> bool {
         self.fade_until.get().is_some()
     }
-    /// Finish a `pop_out`. Returns when to call again.
+    /// Finish a `pop_out`, a `drip` or a `drain`. Returns when to call again.
     pub fn tick(&self, now: Instant) -> Result<Option<Instant>> {
+        let wet = self.goo.borrow().as_ref().map(|g| g.until);
+        if self.fade_until.get().is_none() {
+            if let Some(t) = wet {
+                if now < t {
+                    return Ok(Some(t));
+                }
+                self.dry();
+            }
+        }
         match self.fade_until.get() {
             Some(t) if now >= t => self.hide().map(|_| None),
             other => Ok(other),

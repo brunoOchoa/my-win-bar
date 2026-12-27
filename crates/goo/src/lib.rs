@@ -40,31 +40,15 @@ fn melt(a: f32, b: f32, k: f32) -> f32 {
 /// A closed line. Draw it as quadratic curves: the points are the controls, the middles between them lie on the line.
 pub type Contour = Vec<(f32, f32)>;
 
-/// Room for the bulge of a neck, which reaches beyond the blobs.
+/// Room around the blobs for the bulge of a neck, at least.
 const MARGIN: f32 = 22.0;
 /// About as many samples as one outline may take, so that a big panel costs no more than a small one.
 const SAMPLES: f32 = 14000.0;
 const NONE: u32 = u32::MAX;
 
 /// Which sides of a cell (top, right, bottom, left) the line enters and leaves by, for each set of corners inside.
-const CELLS: [&[(usize, usize)]; 16] = [
-    &[],
-    &[(3, 0)],
-    &[(0, 1)],
-    &[(3, 1)],
-    &[(1, 2)],
-    &[(3, 0), (1, 2)],
-    &[(0, 2)],
-    &[(3, 2)],
-    &[(2, 3)],
-    &[(2, 0)],
-    &[(0, 1), (2, 3)],
-    &[(2, 1)],
-    &[(1, 3)],
-    &[(1, 0)],
-    &[(0, 3)],
-    &[],
-];
+const CELLS: [&[(usize, usize)]; 16] =
+    [&[], &[(3, 0)], &[(0, 1)], &[(3, 1)], &[(1, 2)], &[(3, 0), (1, 2)], &[(0, 2)], &[(3, 2)], &[(2, 3)], &[(2, 0)], &[(0, 1), (2, 3)], &[(2, 1)], &[(1, 3)], &[(1, 0)], &[(0, 3)], &[]];
 
 /// The outline of everything together: one contour per separate piece of liquid.
 pub fn outline(blobs: &[Blob]) -> Vec<Contour> {
@@ -73,8 +57,9 @@ pub fn outline(blobs: &[Blob]) -> Vec<Contour> {
         return Vec::new();
     }
     let edge = |f: fn(f32, f32) -> f32, of: fn(&Blob) -> f32| blobs.iter().map(of).reduce(f).unwrap_or(0.0);
-    let (x0, y0) = (edge(f32::min, |b| b.x) - MARGIN, edge(f32::min, |b| b.y) - MARGIN);
-    let (x1, y1) = (edge(f32::max, |b| b.x + b.w) + MARGIN, edge(f32::max, |b| b.y + b.h) + MARGIN);
+    let room = MARGIN.max(edge(f32::max, |b| b.melt) / 2.0);
+    let (x0, y0) = (edge(f32::min, |b| b.x) - room, edge(f32::min, |b| b.y) - room);
+    let (x1, y1) = (edge(f32::max, |b| b.x + b.w) + room, edge(f32::max, |b| b.y + b.h) + room);
     let step = ((x1 - x0) * (y1 - y0) / SAMPLES).sqrt().max(3.0);
     let (w, h) = (((x1 - x0) / step).ceil() as usize + 1, ((y1 - y0) / step).ceil() as usize + 1);
 
@@ -144,6 +129,8 @@ pub struct Birth {
     pub island: Blob,
     pub panel: Blob,
     pub back: bool,
+    /// Pixels per unit of the interface: necks are thicker where everything is bigger.
+    pub scale: f32,
 }
 
 /// One moment of a [`Birth`].
@@ -173,10 +160,10 @@ impl Birth {
         let t = t.max(0.0);
         let u = smooth(0.0, self.time(), t);
         let (side, near, far, round, melt, content) = if self.back {
-            (1.0 - u, 1.0 - (u * 1.35).min(1.0), 1.0 - u.powf(1.25), 1.0 - u, 40.0 * smooth(0.0, 0.35, u), 1.0 - smooth(0.0, 0.3, u))
+            (1.0 - u, 1.0 - (u * 1.35).min(1.0), 1.0 - u.powf(1.25), 1.0 - u, 40.0 * self.scale * smooth(0.0, 0.35, u), 1.0 - smooth(0.0, 0.3, u))
         } else {
             let late = spring(t - 0.07, 17.0, 0.86);
-            (spring(t, 15.0, 0.82), late, spring(t, 16.5, 0.76), spring(t, 16.0, 0.9).min(1.0), 46.0 * (1.0 - smooth(0.26, 0.52, t)), smooth(0.13, 0.34, t))
+            (spring(t, 15.0, 0.82), late, spring(t, 16.5, 0.76), spring(t, 16.0, 0.9).min(1.0), 46.0 * self.scale * (1.0 - smooth(0.26, 0.52, t)), smooth(0.13, 0.34, t))
         };
         // The far edge leads whether the panel is above the island or below it.
         let (top, bottom) = if b.y < o.y { (far, near) } else { (near, far) };
@@ -184,6 +171,78 @@ impl Birth {
         let (c, d) = (mix(o.y, b.y, top), mix(o.y + o.h, b.y + b.h, bottom));
         Moment { panel: Blob { x: l, y: c, w: (r - l).max(8.0), h: (d - c).max(8.0), r: mix(o.r, b.r, round), melt }, content }
     }
+
+    /// The whole of it as pictures to be blended, for whoever can only turn one path into another of the same build.
+    pub fn film(&self) -> Vec<Frame> {
+        let steps = (self.time() * 60.0).ceil() as usize;
+        let mut out: Vec<Frame> = Vec::with_capacity(steps + 2);
+        for i in 0..=steps {
+            let at = i as f32 / steps as f32;
+            let mut lines = outline(&[self.island, self.at(at * self.time()).panel]);
+            lines.sort_by(|a, b| area(b).total_cmp(&area(a)));
+            let mut lines = lines.iter();
+            let Some(main) = lines.next() else { continue };
+            let rest = lines.next();
+            // Where it tears or joins, one picture gives way to the next at once instead of being bent into it.
+            if let Some(last) = out.last().filter(|f| f.torn != rest.is_some()) {
+                let again = Frame { at: at - BLINK, ..last.clone() };
+                out.push(again);
+            }
+            out.push(Frame { at, torn: rest.is_some(), pieces: [even(main), rest.map_or_else(|| vec![AWAY; POINTS], even)] });
+        }
+        out
+    }
+}
+
+/// One picture of a [`Birth::film`]. Every one has two pieces of [`POINTS`] points.
+#[derive(Clone, Debug)]
+pub struct Frame {
+    /// 0 at the beginning, 1 at the end.
+    pub at: f32,
+    pub torn: bool,
+    /// The bigger one first. As long as there is only one, the other lies far outside, a single point.
+    pub pieces: [Contour; 2],
+}
+pub const POINTS: usize = 160;
+/// Where the piece is that there is not.
+pub const AWAY: (f32, f32) = (-4000.0, -4000.0);
+const BLINK: f32 = 0.0001;
+
+fn area(c: &Contour) -> f32 {
+    let Some(&last) = c.last() else { return 0.0 };
+    // Seen from one of its own points, so that big coordinates do not eat the digits.
+    let at = |p: (f32, f32)| (p.0 - last.0, p.1 - last.1);
+    (c.windows(2).map(|w| (at(w[0]), at(w[1]))).map(|(a, b)| a.0 * b.1 - b.0 * a.1).sum::<f32>() / 2.0).abs()
+}
+
+/// The same line with [`POINTS`] points at equal distances, starting above its middle.
+fn even(c: &Contour) -> Contour {
+    let (left, right) = c.iter().fold((f32::MAX, f32::MIN), |b, p| (b.0.min(p.0), b.1.max(p.0)));
+    let mid = (left + right) / 2.0;
+    let n = c.len();
+    // Of all the places where it crosses the middle, the highest.
+    let cross = |i: usize| {
+        let (a, b) = (c[i], c[(i + 1) % n]);
+        ((a.0 <= mid) != (b.0 <= mid)).then(|| a.1 + (b.1 - a.1) * (mid - a.0) / (b.0 - a.0))
+    };
+    let Some((first, y)) = (0..n).filter_map(|i| Some((i, cross(i)?))).min_by(|a, b| a.1.total_cmp(&b.1)) else { return vec![c[0]; POINTS] };
+    let mut line = vec![(mid, y)];
+    line.extend((1..=n).map(|i| c[(first + i) % n]));
+    line.push((mid, y));
+    let long = |w: &[(f32, f32)]| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
+    let step = line.windows(2).map(long).sum::<f32>() / POINTS as f32;
+    let mut out = Contour::with_capacity(POINTS);
+    let (mut gone, mut i) = (0.0, 0);
+    for k in 0..POINTS {
+        let to = k as f32 * step;
+        while i + 2 < line.len() && gone + long(&line[i..]) < to {
+            gone += long(&line[i..]);
+            i += 1;
+        }
+        let t = ((to - gone) / long(&line[i..]).max(1e-6)).clamp(0.0, 1.0);
+        out.push((mix(line[i].0, line[i + 1].0, t), mix(line[i].1, line[i + 1].1, t)));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -227,7 +286,7 @@ mod tests {
     fn a_drop_stretches_and_then_tears_once() {
         for below in [false, true] {
             let panel = if below { Blob { y: 1100.0, ..PANEL } } else { PANEL };
-            let b = Birth { island: ISLAND, panel, back: false };
+            let b = Birth { island: ISLAND, panel, back: false, scale: 1.0 };
             let pieces: Vec<usize> = (0..=62).map(|i| outline(&[ISLAND, b.at(i as f32 / 100.0).panel]).len()).collect();
             assert_eq!((pieces[0], pieces[62]), (1, 2));
             assert_eq!(pieces.windows(2).filter(|w| w[0] != w[1]).count(), 1, "{pieces:?}");
@@ -235,13 +294,39 @@ mod tests {
     }
     #[test]
     fn it_ends_where_it_should() {
-        let b = Birth { island: ISLAND, panel: PANEL, back: false };
+        let b = Birth { island: ISLAND, panel: PANEL, back: false, scale: 1.0 };
         assert_eq!(b.at(b.time()).panel, PANEL);
         let near = b.at(b.time() - 0.001).panel;
         assert!((near.y - PANEL.y).abs() < 1.5 && (near.w - PANEL.w).abs() < 1.5, "{near:?}");
         let home = Birth { back: true, ..b };
         assert_eq!(home.at(0.0).panel, PANEL);
         assert_eq!(home.at(home.time()).panel, ISLAND);
+    }
+    #[test]
+    fn a_film_can_be_blended() {
+        for (back, scale) in [(false, 1.0), (true, 1.0), (false, 2.0), (true, 2.0)] {
+            let big = |b: Blob| Blob { x: b.x * scale, y: b.y * scale, w: b.w * scale, h: b.h * scale, r: b.r * scale, melt: 0.0 };
+            let b = Birth { island: big(ISLAND), panel: big(PANEL), back, scale };
+            let film = b.film();
+            assert_eq!((film[0].at, film[film.len() - 1].at), (0.0, 1.0));
+            assert!(film.windows(2).all(|w| w[0].at < w[1].at));
+            assert!(film.iter().all(|f| f.pieces.iter().all(|p| p.len() == POINTS)));
+            assert_eq!((film[0].torn, film[film.len() - 1].torn), (back, !back));
+            assert_eq!(film.windows(2).filter(|w| w[0].torn != w[1].torn).count(), 1);
+            for w in film.windows(2) {
+                if w[0].torn != w[1].torn {
+                    assert!(w[1].at - w[0].at < 0.001);
+                    continue;
+                }
+                // No point runs along the line while the shape changes.
+                for (p, q) in w[0].pieces.iter().flatten().zip(w[1].pieces.iter().flatten()) {
+                    assert!((p.0 - q.0).hypot(p.1 - q.1) < 130.0 * scale, "{} {p:?} {q:?}", w[1].at);
+                }
+            }
+            let last = &film[film.len() - 1].pieces[0];
+            let want = if back { big(ISLAND) } else { big(PANEL) };
+            assert!(close(bounds(last), (want.x, want.y, want.x + want.w, want.y + want.h)) || scale > 1.0, "{:?}", bounds(last));
+        }
     }
     #[test]
     fn nonsense_does_not_panic() {
