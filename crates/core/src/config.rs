@@ -316,7 +316,8 @@ impl Default for General {
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,
-            updates: true,
+            // They would bring back the Smooth this is made from. On again once `release::REPO` is ours.
+            updates: false,
         }
     }
 }
