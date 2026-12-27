@@ -1,0 +1,253 @@
+//! Rounded rectangles that melt into one another, and the drop a panel is born from.
+//! Only numbers: no OS code and no dependencies.
+
+/// A rounded rectangle. `melt` is how far, in pixels, it reaches out for the blobs before it; 0 keeps it apart.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Blob {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub r: f32,
+    pub melt: f32,
+}
+
+impl Blob {
+    pub const fn new(x: f32, y: f32, w: f32, h: f32, r: f32) -> Blob {
+        Blob { x, y, w, h, r, melt: 0.0 }
+    }
+    pub const fn melting(self, melt: f32) -> Blob {
+        Blob { melt, ..self }
+    }
+    /// Distance to the edge, negative inside.
+    fn distance(&self, x: f32, y: f32) -> f32 {
+        let r = self.r.min(self.w / 2.0).min(self.h / 2.0);
+        let qx = (x - self.x - self.w / 2.0).abs() - self.w / 2.0 + r;
+        let qy = (y - self.y - self.h / 2.0).abs() - self.h / 2.0 + r;
+        qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r
+    }
+}
+
+/// The smaller of two distances, with the crease between them filled in.
+fn melt(a: f32, b: f32, k: f32) -> f32 {
+    if k < 0.5 {
+        return a.min(b);
+    }
+    let h = (k - (a - b).abs()).max(0.0) / k;
+    a.min(b) - h * h * k / 4.0
+}
+
+/// A closed line. Draw it as quadratic curves: the points are the controls, the middles between them lie on the line.
+pub type Contour = Vec<(f32, f32)>;
+
+/// Room for the bulge of a neck, which reaches beyond the blobs.
+const MARGIN: f32 = 22.0;
+/// About as many samples as one outline may take, so that a big panel costs no more than a small one.
+const SAMPLES: f32 = 14000.0;
+const NONE: u32 = u32::MAX;
+
+/// Which sides of a cell (top, right, bottom, left) the line enters and leaves by, for each set of corners inside.
+const CELLS: [&[(usize, usize)]; 16] = [
+    &[],
+    &[(3, 0)],
+    &[(0, 1)],
+    &[(3, 1)],
+    &[(1, 2)],
+    &[(3, 0), (1, 2)],
+    &[(0, 2)],
+    &[(3, 2)],
+    &[(2, 3)],
+    &[(2, 0)],
+    &[(0, 1), (2, 3)],
+    &[(2, 1)],
+    &[(1, 3)],
+    &[(1, 0)],
+    &[(0, 3)],
+    &[],
+];
+
+/// The outline of everything together: one contour per separate piece of liquid.
+pub fn outline(blobs: &[Blob]) -> Vec<Contour> {
+    let Some((first, rest)) = blobs.split_first() else { return Vec::new() };
+    if blobs.iter().any(|b| ![b.x, b.y, b.w, b.h, b.r, b.melt].iter().all(|v| v.is_finite())) {
+        return Vec::new();
+    }
+    let edge = |f: fn(f32, f32) -> f32, of: fn(&Blob) -> f32| blobs.iter().map(of).reduce(f).unwrap_or(0.0);
+    let (x0, y0) = (edge(f32::min, |b| b.x) - MARGIN, edge(f32::min, |b| b.y) - MARGIN);
+    let (x1, y1) = (edge(f32::max, |b| b.x + b.w) + MARGIN, edge(f32::max, |b| b.y + b.h) + MARGIN);
+    let step = ((x1 - x0) * (y1 - y0) / SAMPLES).sqrt().max(3.0);
+    let (w, h) = (((x1 - x0) / step).ceil() as usize + 1, ((y1 - y0) / step).ceil() as usize + 1);
+
+    let mut field = Vec::with_capacity(w * h);
+    for j in 0..h {
+        for i in 0..w {
+            let (x, y) = (x0 + i as f32 * step, y0 + j as f32 * step);
+            field.push(rest.iter().fold(first.distance(x, y), |d, b| melt(d, b.distance(x, y), b.melt)));
+        }
+    }
+
+    // Every crossed grid edge knows the next one. Even numbers lie across, odd ones run down.
+    let mut next = vec![NONE; w * h * 2];
+    let mut starts = Vec::new();
+    for j in 0..h - 1 {
+        for i in 0..w - 1 {
+            let c = j * w + i;
+            let inside = |k: usize, bit: usize| if field[k] < 0.0 { bit } else { 0 };
+            let sides = [c * 2, (c + 1) * 2 + 1, (c + w) * 2, c * 2 + 1];
+            for &(a, b) in CELLS[inside(c, 1) | inside(c + 1, 2) | inside(c + w + 1, 4) | inside(c + w, 8)] {
+                next[sides[a]] = sides[b] as u32;
+                starts.push(sides[a]);
+            }
+        }
+    }
+    let point = |e: usize| {
+        let c = e / 2;
+        let (i, j) = ((c % w) as f32, (c / w) as f32);
+        let to = if e & 1 == 1 { c + w } else { c + 1 };
+        let t = field[c] / (field[c] - field[to]);
+        let (i, j) = if e & 1 == 1 { (i, j + t) } else { (i + t, j) };
+        (x0 + i * step, y0 + j * step)
+    };
+    let mut out = Vec::new();
+    for s in starts {
+        let (mut line, mut e) = (Contour::new(), s);
+        while next[e] != NONE {
+            line.push(point(e));
+            e = std::mem::replace(&mut next[e], NONE) as usize;
+        }
+        if line.len() >= 4 {
+            out.push(line);
+        }
+    }
+    out
+}
+
+/// How far a spring has come, `t` seconds after setting out from 0 towards 1.
+fn spring(t: f32, omega: f32, zeta: f32) -> f32 {
+    if t <= 0.0 {
+        return 0.0;
+    }
+    let d = omega * (1.0 - zeta * zeta).sqrt();
+    1.0 - (-zeta * omega * t).exp() * ((d * t).cos() + zeta * omega / d * (d * t).sin())
+}
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let x = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+fn mix(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+/// A panel on its way out of the island it belongs to, or back into it.
+#[derive(Clone, Copy, Debug)]
+pub struct Birth {
+    pub island: Blob,
+    pub panel: Blob,
+    pub back: bool,
+}
+
+/// One moment of a [`Birth`].
+#[derive(Clone, Copy, Debug)]
+pub struct Moment {
+    /// The panel as it is now. Give it to [`outline`] together with the island.
+    pub panel: Blob,
+    /// How much of what is in the panel can be seen.
+    pub content: f32,
+}
+
+impl Birth {
+    /// Seconds until it is over.
+    pub fn time(&self) -> f32 {
+        if self.back {
+            0.26
+        } else {
+            0.62
+        }
+    }
+    /// The edges set out one after another. That stretches the drop, and the neck tears while it is long.
+    pub fn at(&self, t: f32) -> Moment {
+        let (o, b) = (self.island, self.panel);
+        if t >= self.time() {
+            return if self.back { Moment { panel: o.melting(0.0), content: 0.0 } } else { Moment { panel: b.melting(0.0), content: 1.0 } };
+        }
+        let t = t.max(0.0);
+        let u = smooth(0.0, self.time(), t);
+        let (side, near, far, round, melt, content) = if self.back {
+            (1.0 - u, 1.0 - (u * 1.35).min(1.0), 1.0 - u.powf(1.25), 1.0 - u, 40.0 * smooth(0.0, 0.35, u), 1.0 - smooth(0.0, 0.3, u))
+        } else {
+            let late = spring(t - 0.07, 17.0, 0.86);
+            (spring(t, 15.0, 0.82), late, spring(t, 16.5, 0.76), spring(t, 16.0, 0.9).min(1.0), 46.0 * (1.0 - smooth(0.26, 0.52, t)), smooth(0.13, 0.34, t))
+        };
+        // The far edge leads whether the panel is above the island or below it.
+        let (top, bottom) = if b.y < o.y { (far, near) } else { (near, far) };
+        let (l, r) = (mix(o.x, b.x, side), mix(o.x + o.w, b.x + b.w, side));
+        let (c, d) = (mix(o.y, b.y, top), mix(o.y + o.h, b.y + b.h, bottom));
+        Moment { panel: Blob { x: l, y: c, w: (r - l).max(8.0), h: (d - c).max(8.0), r: mix(o.r, b.r, round), melt }, content }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ISLAND: Blob = Blob::new(900.0, 1020.0, 80.0, 42.0, 21.0);
+    const PANEL: Blob = Blob::new(700.0, 400.0, 480.0, 590.0, 38.0);
+
+    fn bounds(c: &Contour) -> (f32, f32, f32, f32) {
+        c.iter().fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |b, p| (b.0.min(p.0), b.1.min(p.1), b.2.max(p.0), b.3.max(p.1)))
+    }
+    fn close(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
+        [a.0 - b.0, a.1 - b.1, a.2 - b.2, a.3 - b.3].iter().all(|d| d.abs() < 0.6)
+    }
+
+    #[test]
+    fn one_blob_is_itself() {
+        let all = outline(&[ISLAND]);
+        assert_eq!(all.len(), 1);
+        assert!(close(bounds(&all[0]), (900.0, 1020.0, 980.0, 1062.0)), "{:?}", bounds(&all[0]));
+    }
+    #[test]
+    fn lines_are_closed_without_gaps() {
+        for line in outline(&[ISLAND, PANEL.melting(46.0)]) {
+            let last = line[line.len() - 1];
+            line.iter().fold(last, |a, b| {
+                assert!((a.0 - b.0).hypot(a.1 - b.1) < 12.0, "{a:?} {b:?}");
+                *b
+            });
+        }
+    }
+    #[test]
+    fn neighbours_melt_only_when_they_should() {
+        let near = Blob::new(988.0, 1020.0, 80.0, 42.0, 21.0);
+        assert_eq!(outline(&[ISLAND, near]).len(), 2);
+        assert_eq!(outline(&[ISLAND, near.melting(40.0)]).len(), 1);
+        assert_eq!(outline(&[ISLAND, Blob { x: 1200.0, ..near }.melting(40.0)]).len(), 2);
+    }
+    #[test]
+    fn a_drop_stretches_and_then_tears_once() {
+        for below in [false, true] {
+            let panel = if below { Blob { y: 1100.0, ..PANEL } } else { PANEL };
+            let b = Birth { island: ISLAND, panel, back: false };
+            let pieces: Vec<usize> = (0..=62).map(|i| outline(&[ISLAND, b.at(i as f32 / 100.0).panel]).len()).collect();
+            assert_eq!((pieces[0], pieces[62]), (1, 2));
+            assert_eq!(pieces.windows(2).filter(|w| w[0] != w[1]).count(), 1, "{pieces:?}");
+        }
+    }
+    #[test]
+    fn it_ends_where_it_should() {
+        let b = Birth { island: ISLAND, panel: PANEL, back: false };
+        assert_eq!(b.at(b.time()).panel, PANEL);
+        let near = b.at(b.time() - 0.001).panel;
+        assert!((near.y - PANEL.y).abs() < 1.5 && (near.w - PANEL.w).abs() < 1.5, "{near:?}");
+        let home = Birth { back: true, ..b };
+        assert_eq!(home.at(0.0).panel, PANEL);
+        assert_eq!(home.at(home.time()).panel, ISLAND);
+    }
+    #[test]
+    fn nonsense_does_not_panic() {
+        assert!(outline(&[]).is_empty());
+        assert!(outline(&[Blob { x: f32::NAN, ..ISLAND }]).is_empty());
+        outline(&[Blob::new(0.0, 0.0, 0.0, 0.0, 0.0)]);
+        outline(&[Blob::new(0.0, 0.0, 9000.0, 4000.0, 38.0), Blob::new(5.0, 5.0, 1.0, 1.0, 90.0).melting(400.0)]);
+    }
+}
