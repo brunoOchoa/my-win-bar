@@ -45,10 +45,15 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
 - O hook do pedido **continua vivo** quando a resposta vem do aplicativo Claude. Quem mostra que ela veio é a conversa (`claude::settled`,
   linhas `call-started` e `tool_result`, formato não documentado). Comando que não cabe inteiro no cartão não ganha o botão Permitir.
 - Contexto da sessão: os tokens da última resposta, lidos do fim da conversa; o tamanho da janela vem dos hooks e fica em `claude-models.json`.
+  A porcentagem conta até onde o Claude resume a conversa sozinho (400 mil nos modelos de 1 milhão), como no aplicativo (`claude::room`).
+- Limites do Claude: a barra roda `claude -p "/usage"`, que não gasta tokens, e lê `~/.claude.json` (`claude_asks` em `jobs.rs`). No Git Bash,
+  esse teste à mão precisa de `MSYS_NO_PATHCONV=1`, senão vira uma mensagem de verdade.
 - Sessões abertas: lidas de `~/.claude/sessions/*.json`, a cada 2 s e só com o painel de IA aberto
   ou enquanto uma espera o usuário (`claude_waits`): aí a parte de IA da barra fica da cor de aviso. O clique usa `claude://code/continue?session=local_…`,
   endereço do aplicativo Claude que não está na documentação: pode mudar.
-- Temas: Fumê (`Dark`), Preto (`Black`), Claro (`Light`) e como o Windows (`Auto`).
+- Temas: Líquido (`Liquid`, vidro transparente de borda acesa), Fumê (`Dark`), Preto (`Black`) e Claro (`Light`). O "como o Windows" saiu.
+  O desfoque ao vivo vem pronto do Windows e não dá para reduzir; o Líquido escurece o claro (`slope`) e acende a borda (`gloss_pixels`).
+- A sombra é oca (`shadow_pixels`): nada de preto por baixo do vidro, senão ele aparece quando o vidro some ou estica.
 
 ## Regras
 - A barra do Windows sempre tem de voltar. Durante o trabalho, use `--try` (é o que `testar.cmd` faz).

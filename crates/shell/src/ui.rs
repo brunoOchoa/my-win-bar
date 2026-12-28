@@ -240,8 +240,16 @@ impl<'a, 'p> Ui<'a, 'p> {
         self.p.text(s, rect(r.x, r.y, r.w, h.min(r.h) + 1.0), TextStyle { size, weight: 400, align: Align::Left, color, wrap: true });
         h
     }
+    /// On clear glass, what lies on it is glass as well.
+    pub fn edge(&self, r: Rect, radius: f32) {
+        if self.c.gloss >= 1.0 {
+            let w = |a| Color::WHITE.alpha(a);
+            self.p.stroke_gradient(r, radius, 1.0, &[(0.0, w(0.42)), (0.4, w(0.09)), (0.7, w(0.07)), (1.0, w(0.28))]);
+        }
+    }
     pub fn card(&self, r: Rect) {
         self.p.fill(r, 22.0, self.c.card);
+        self.edge(r, 22.0);
     }
     /// Make an area clickable.
     pub fn spot(&mut self, r: Rect, label: &str, glow: f32, act: Act) -> &mut Spot {

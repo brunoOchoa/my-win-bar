@@ -107,13 +107,39 @@ fn head(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>) {
 #[allow(clippy::too_many_arguments)]
 fn wide(ui: &mut Ui, r: Rect, glyph: char, title: &str, sub: &str, on: bool, act: Act, more: Option<Act>) {
     let c = ui.c;
-    ui.p.fill(r, 22.0, if on { c.accent.alpha(0.24) } else { c.card });
-    let s = ui.spot(r, &format!("{title}: {sub}"), 22.0, act);
+    // On clear glass these are pieces of glass of their own, and what is on is white.
+    let clear = c.gloss >= 1.0;
+    let round = if clear { r.h / 2.0 } else { 22.0 };
+    ui.p.fill(r, round, if on { c.accent.alpha(0.24) } else { c.card });
+    ui.edge(r, round);
+    let s = ui.spot(r, &format!("{title}: {sub}"), round, act);
     s.role = Role::Toggle(on);
     let mut a = r.inset(11.0, 0.0);
     let i = a.cut_left(36.0).center(36.0, 36.0);
-    ui.p.circle(i.cx(), i.cy(), 18.0, if on { c.accent } else { c.track });
-    ui.p.icon(glyph, i, 16.0, if on { c.on_accent } else { c.text });
+    ui.p.circle(
+        i.cx(),
+        i.cy(),
+        18.0,
+        if on && clear {
+            c.text
+        } else if on {
+            c.accent
+        } else {
+            c.track
+        },
+    );
+    ui.p.icon(
+        glyph,
+        i,
+        16.0,
+        if on && clear {
+            c.solid
+        } else if on {
+            c.on_accent
+        } else {
+            c.text
+        },
+    );
     a.cut_left(10.0);
     if let Some(m) = more {
         let b = a.cut_right(22.0);
@@ -127,9 +153,14 @@ fn wide(ui: &mut Ui, r: Rect, glyph: char, title: &str, sub: &str, on: bool, act
 fn small(ui: &mut Ui, r: Rect, glyph: char, label: &str, on: Option<bool>, act: Act) {
     let c = ui.c;
     let lit = on == Some(true);
-    ui.p.fill(r, 20.0, if lit { c.accent } else { c.card });
-    ui.p.icon(glyph, rect(r.x, r.y + 9.0, r.w, 24.0), 17.0, if lit { c.on_accent } else { c.text });
-    ui.center(label, rect(r.x + 3.0, r.bottom() - 25.0, r.w - 6.0, 16.0), 10.8, 400, if lit { c.on_accent } else { c.dim });
+    let clear = c.gloss >= 1.0;
+    let (back, ink) = if clear { (c.text, c.solid) } else { (c.accent, c.on_accent) };
+    ui.p.fill(r, 20.0, if lit { back } else { c.card });
+    if !lit {
+        ui.edge(r, 20.0);
+    }
+    ui.p.icon(glyph, rect(r.x, r.y + 9.0, r.w, 24.0), 17.0, if lit { ink } else { c.text });
+    ui.center(label, rect(r.x + 3.0, r.bottom() - 25.0, r.w - 6.0, 16.0), 10.8, 400, if lit { ink } else { c.dim });
     let s = ui.spot(r, label, 20.0, act);
     if let Some(v) = on {
         s.role = Role::Toggle(v);
@@ -247,10 +278,10 @@ fn shortcuts(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let focus = st.timer.as_ref().is_some_and(|t| t.focus);
     let (name, next) = match st.cfg.look.theme {
+        Theme::Liquid => (tr("Liquid"), Theme::Dark),
         Theme::Black => (tr("Black"), Theme::Light),
         Theme::Dark => (tr("Smoked"), Theme::Black),
-        Theme::Auto if c.dark => (tr("Smoked"), Theme::Black),
-        _ => (tr("Light"), Theme::Dark),
+        Theme::Light => (tr("Light"), Theme::Liquid),
     };
     let tiles: [(char, &str, Option<bool>, Act); 8] = [
         (g::BELL, tr("Quiet"), Some(st.cfg.alerts.do_not_disturb), Act::Set(Rc::new(|c| c.alerts.do_not_disturb ^= true))),
@@ -359,6 +390,7 @@ fn power(ui: &mut Ui, mut a: Rect) {
 fn choice(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {
     let c = ui.c;
     ui.p.fill(r, 18.0, if on { c.accent.alpha(0.22) } else { c.card });
+    ui.edge(r, 18.0);
     let mut a = r.inset(14.0, 0.0);
     if on {
         ui.p.icon(g::CHECK, a.cut_right(20.0), 13.0, c.accent);

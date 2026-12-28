@@ -124,6 +124,8 @@ pub const AMBER: Color = rgb(0xffab3d);
 /// What the glass is made of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Skin {
+    /// Clear, with bright edges: it takes its colour from what is behind.
+    Liquid,
     /// Dark, warm and clear.
     Smoke,
     /// Black and almost opaque, with a hairline for an edge.
@@ -157,6 +159,14 @@ pub struct Palette {
     pub good: Color,
     pub warn: Color,
     pub bad: Color,
+    /// How colourful what is behind the glass becomes, by how much it is darkened, and what is added to it after that.
+    pub life: f32,
+    pub slope: f32,
+    pub lift: f32,
+    /// The light inside the edge, 0–1.
+    pub gloss: f32,
+    /// How dark its shadow is, 0–1.
+    pub shade: f32,
 }
 
 impl Palette {
@@ -189,6 +199,40 @@ impl Palette {
                 good: rgb(0x4ade80),
                 warn: rgb(0xff7f50),
                 bad: rgb(0xff4f64),
+                life: 1.55,
+                slope: 1.0,
+                lift: 0.0,
+                gloss: 0.18,
+                shade: 1.0,
+            };
+        }
+        if skin == Skin::Liquid {
+            // Hardly any colour of its own. Bright things behind are darkened instead, or nothing could be read on it.
+            let ink = |more: f32| rgb(0x0c0f15).alpha(0.12 + (strength - 0.3) * 0.6 + more);
+            return Self {
+                dark: true,
+                text: rgb(0xffffff),
+                dim: rgb(0xdfe3ea).alpha(0.86),
+                faint: rgb(0xdfe3ea).alpha(0.6),
+                card: Color::WHITE.alpha(0.09),
+                track: Color::WHITE.alpha(0.2),
+                well: Color::WHITE.alpha(0.1),
+                raised: Color::WHITE.alpha(0.24),
+                glow: Color::WHITE.alpha(0.13),
+                line: Color::WHITE.alpha(0.13),
+                accent,
+                on_accent,
+                tint: [(0.0, ink(0.0)), (0.45, ink(0.03)), (1.0, ink(0.06))],
+                solid: rgb(0x191c22),
+                rim: [(0.0, Color::WHITE.alpha(0.8)), (0.35, Color::WHITE.alpha(0.2)), (0.65, Color::WHITE.alpha(0.16)), (1.0, Color::WHITE.alpha(0.62))],
+                good: rgb(0x4ade80),
+                warn: rgb(0xff8a5c),
+                bad: rgb(0xff6577),
+                life: 1.7,
+                slope: 0.66,
+                lift: 0.025,
+                gloss: 1.0,
+                shade: 0.8,
             };
         }
         let dark = skin == Skin::Smoke;
@@ -216,6 +260,11 @@ impl Palette {
                 // Coral and crimson: a yellow would be lost next to amber.
                 warn: rgb(0xff7f50),
                 bad: rgb(0xff4f64),
+                life: 1.55,
+                slope: 1.0,
+                lift: 0.0,
+                gloss: 0.4,
+                shade: 1.0,
             }
         } else {
             // White glass needs more body than black, or a dark wallpaper makes it look dirty.
@@ -247,13 +296,19 @@ impl Palette {
                 good: rgb(0x16a34a),
                 warn: rgb(0xc93a12),
                 bad: rgb(0xb80f3a),
+                life: 1.35,
+                slope: 1.0,
+                lift: 0.0,
+                gloss: 0.5,
+                shade: 0.6,
             }
         }
     }
     /// The same with denser glass, for panels: there is more to read on them than on the bar.
     pub fn panel(mut self) -> Self {
+        let first = if self.gloss < 1.0 { 0.18 } else { 0.08 };
         for (i, (_, c)) in self.tint.iter_mut().enumerate() {
-            c.a = (c.a + if i == 0 { 0.18 } else { 0.08 }).min(0.97);
+            c.a = (c.a + if i == 0 { first } else { 0.08 }).min(0.97);
         }
         self
     }
@@ -262,7 +317,7 @@ impl Palette {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const SKINS: [Skin; 3] = [Skin::Smoke, Skin::Black, Skin::Light];
+    const SKINS: [Skin; 4] = [Skin::Liquid, Skin::Smoke, Skin::Black, Skin::Light];
     #[test]
     fn hsl_round_trip() {
         for c in [0x336699, 0xffcc00, 0x10ff80, 0x7f7f7f, 0xd76689] {

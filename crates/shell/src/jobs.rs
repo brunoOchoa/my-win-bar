@@ -431,6 +431,7 @@ pub fn sessions(heard: &Heard) -> Vec<smooth_core::claude::Session> {
     // A number may have been given to another program since.
     let runs = |pid| running.get(&pid).is_some_and(|p| ["claude", "node", "bun"].iter().any(|n| p.1.to_ascii_lowercase().starts_with(n)));
     all.retain(|s| runs(s.pid));
+    let settings = crate::install::claude_config();
     for s in &mut all {
         s.pids.extend(os::util::ancestors(&running, s.pid));
         let said = heard.said.get(&s.id);
@@ -438,7 +439,10 @@ pub fn sessions(heard: &Heard) -> Vec<smooth_core::claude::Session> {
         if let Some((n, at)) = said {
             s.told(n, *at, file.as_ref().map_or(0, |f| f.1));
         }
-        s.context = file.and_then(|f| f.2).map(|(model, n)| (n, heard.windows.get(&model).copied().filter(|w| *w >= n).unwrap_or(0)));
+        s.context = file.and_then(|f| f.2).map(|(model, n)| {
+            let window = heard.windows.get(&model).copied().filter(|w| *w >= n);
+            (n, window.map_or(0, |w| smooth_core::claude::room(&model, w, n, &settings)))
+        });
     }
     smooth_core::claude::order(&mut all);
     all
@@ -487,9 +491,49 @@ pub fn agents(link: &Link) {
     });
 }
 /// Reads the limits the tools left on this computer, and whatever else the settings name.
-pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
+/// `watched`: somebody looks at them.
+pub fn limits(link: &Link, cfg: &smooth_core::config::Ai, watched: bool) {
     let (link, cfg) = (link.clone(), cfg.clone());
     thread("limits", move || {
+        read_limits(&link, &cfg);
+        if cfg.claude && claude_asks(watched) {
+            read_limits(&link, &cfg);
+        }
+    });
+}
+fn claude_kept() -> Option<Plan> {
+    usage::claude_kept(&std::fs::read_to_string(crate::install::claude_memory()).ok()?)
+}
+/// Have Claude Code find out how much of the plan is used, if what it knows is old and somebody works with it. That is a command
+/// of its own: no message is sent, so it uses up nothing.
+fn claude_asks(watched: bool) -> bool {
+    /// When to try again; none if it is not to be tried any more.
+    static NEXT: Mutex<Option<Option<Instant>>> = Mutex::new(None);
+    let Ok(mut next) = NEXT.try_lock() else { return false };
+    let now = Instant::now();
+    if next.is_some_and(|n| n.is_none_or(|t| t > now)) {
+        return false;
+    }
+    let age = || claude_kept().map_or(i64::MAX, |p| os::util::now() - p.seen);
+    if age() < if watched { 55 } else { 290 } {
+        return false;
+    }
+    let busy = || sessions(&Heard::default()).iter().any(|s| s.phase == smooth_core::agents::Phase::Working || os::util::now() - s.since < 600);
+    if !watched && !busy() {
+        return false;
+    }
+    let done = crate::install::claude_usage();
+    *next = Some(match done {
+        Some(true) if age() < 120 => Some(now + Duration::from_secs(50)),
+        // An old one took it for a message.
+        Some(false) => None,
+        // Not every account has such limits.
+        _ => Some(now + Duration::from_secs(600)),
+    });
+    done == Some(true)
+}
+fn read_limits(link: &Link, cfg: &smooth_core::config::Ai) {
+    {
         let f = claude_file();
         let app = claude_app_file();
         let claude = app.is_some();
@@ -497,6 +541,7 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         if cfg.claude {
             all.extend(std::fs::read_to_string(&f).ok().and_then(|t| usage::claude(&t, age(&f)?)));
             all.extend(app.and_then(claude_app));
+            all.extend(claude_kept());
         }
         let home = cfg.codex.then(codex_home).flatten();
         let codex_since = home.as_ref().and_then(|p| age(&p.join("auth.json")));
@@ -532,7 +577,7 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         if home.as_ref().and_then(|p| age(&p.join("auth.json"))) == codex_since {
             link.send(Msg::Limits(all, found));
         }
-    });
+    }
 }
 /// A page, asked for at most every five minutes.
 fn fetched(url: &str) -> String {

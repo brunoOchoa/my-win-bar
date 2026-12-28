@@ -702,7 +702,8 @@ impl App {
                 jobs::look_for_sessions(&self.link, &self.heard);
             }
             Tick::Limits => {
-                jobs::limits(&self.link, &self.st.cfg.ai);
+                let watched = self.panel() == Some(&What::Widget(Island::Ai));
+                jobs::limits(&self.link, &self.st.cfg.ai, watched);
                 self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
             }
             Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
@@ -1228,11 +1229,10 @@ impl App {
         smooth_core::i18n::set_typed(&util::typed_languages());
         self.gfx.shared.set_locale(smooth_core::i18n::tag());
         let skin = match cfg.look.theme {
+            Theme::Liquid => Skin::Liquid,
             Theme::Dark => Skin::Smoke,
             Theme::Black => Skin::Black,
             Theme::Light => Skin::Light,
-            Theme::Auto if sys.dark => Skin::Smoke,
-            Theme::Auto => Skin::Light,
         };
         let accent = match cfg.look.accent.as_str() {
             "windows" => sys.accent.map(|c| smooth_core::color::readable(smooth_core::color::rgb(c))),

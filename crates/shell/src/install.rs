@@ -256,6 +256,51 @@ pub fn claude_unhook() -> Result<(), String> {
     }
     write_settings(now)
 }
+/// What Claude Code remembers for itself.
+pub fn claude_memory() -> PathBuf {
+    let own = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()).map(PathBuf::from);
+    own.or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from)).unwrap_or_default().join(".claude.json")
+}
+/// The settings of the user, for reading.
+pub fn claude_config() -> serde_json::Value {
+    read_settings().map(serde_json::Value::Object).unwrap_or_default()
+}
+/// Let Claude Code look up the limits and write them down. Whether it did, or took that for a message; `None` when it cannot be asked.
+pub fn claude_usage() -> Option<bool> {
+    let home = PathBuf::from(std::env::var_os("USERPROFILE")?).join(".local/bin");
+    let dirs = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).unwrap_or_default();
+    let exe = [home].into_iter().chain(dirs).map(|d| d.join("claude.exe")).find(|p| p.is_file())?;
+    let mut c = Command::new(exe);
+    c.args(["-p", "/usage", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config", "--tools", "", "--setting-sources", ""]);
+    // What a session gives to the programs it starts is not for this one.
+    for (k, _) in std::env::vars_os() {
+        if k.to_str().is_some_and(|k| (k.starts_with("CLAUDE") || k.starts_with("ANTHROPIC")) && k != "CLAUDE_CONFIG_DIR") {
+            c.env_remove(k);
+        }
+    }
+    c.current_dir(util::data_dir()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0);
+    let mut p = c.spawn().ok()?;
+    let mut out = p.stdout.take()?;
+    let text = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = out.read_to_string(&mut s);
+        s
+    });
+    let until = std::time::Instant::now() + Duration::from_secs(40);
+    while p.try_wait().ok()?.is_none() {
+        if std::time::Instant::now() > until {
+            let _ = p.kill();
+            let _ = p.wait();
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let v: serde_json::Value = serde_json::from_str(&text.join().ok()?).ok()?;
+    if v.get("num_turns")?.as_u64()? > 0 {
+        return Some(false);
+    }
+    (v.get("is_error")?.as_bool() == Some(false)).then_some(true)
+}
 /// The file a session is written to.
 pub fn claude_conversation(id: &str) -> Option<PathBuf> {
     let name = format!("{id}.jsonl");

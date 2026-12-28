@@ -92,6 +92,7 @@ fn plan_limits() {
         usage::claude(t, 1_782_290_000).into_iter().for_each(look)
     });
     feed(&[r#"{"version":2,"samples":[{"t":1782280000000,"org":"x","u":{"fh":9,"sd":28}},{"t":1782289000000,"org":"x","u":{"fh":12,"sd":28}}]}"#], |t| {
+        usage::claude_kept(t).into_iter().for_each(look);
         usage::claude_app(t, 1_782_290_000).into_iter().for_each(look)
     });
     feed(

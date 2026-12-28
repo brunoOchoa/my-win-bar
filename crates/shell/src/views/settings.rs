@@ -106,6 +106,7 @@ impl List<'_, '_, '_> {
         }
         let c = self.ui.c;
         self.ui.p.fill(r, ROW_RADIUS, c.card);
+        self.ui.edge(r, ROW_RADIUS);
         let q = r.inset(ROW_PAD, 0.0);
         let w = q.w - ctl - 14.0;
         if sub.is_empty() {
@@ -216,7 +217,7 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Look => {
             l.section(tr("Glass"));
-            l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Smoked") => Theme::Dark, tr("Black") => Theme::Black, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
+            l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Liquid") => Theme::Liquid, tr("Smoked") => Theme::Dark, tr("Black") => Theme::Black, tr("Light") => Theme::Light));
             l.pick(
                 tr("Background"),
                 tr("Live blurs what is behind; wallpaper costs less"),

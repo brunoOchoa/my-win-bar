@@ -164,6 +164,21 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
 }
 
+/// The limits Claude Code has asked for last, as it keeps them in `.claude.json`.
+pub fn claude_kept(json: &str) -> Option<Plan> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let kept = v.get("cachedUsageUtilization")?;
+    let win = |k: &str, label: &str, length: i64| {
+        let w = kept.get("utilization")?.get(k)?;
+        let resets_at = w.get("resets_at").and_then(moment).unwrap_or(0);
+        Some(Window { label: label.into(), used: num(w, &["utilization"])?.clamp(0.0, 100.0) as f32, resets_at, length })
+    };
+    let all = [win("five_hour", "", 5 * 3600), win("seven_day", "", 7 * DAY), win("seven_day_opus", "Opus", 7 * DAY), win("seven_day_sonnet", "Sonnet", 7 * DAY)];
+    let windows: Vec<_> = all.into_iter().flatten().collect();
+    let seen = kept.get("fetchedAtMs").and_then(moment)?;
+    (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
+}
+
 /// Session files arrive in descending modification order. A later write can be
 /// unrelated to limits, so compare the readings themselves until no newer one can fit.
 pub fn newest_codex<T>(files: &[(i64, T)], signed_in: Option<i64>, read: impl Fn(&T) -> Option<Vec<u8>>) -> Option<Plan> {
@@ -312,6 +327,12 @@ mod tests {
         assert_eq!(claude("nope", 0), None);
     }
     const APP: &str = r#"{"version":2,"samples":[{"t":100000000,"org":"a","u":{"fh":9,"sd":28}},{"t":101000000,"org":"a","u":{"fh":12,"sd":28}},{"t":99000000,"u":{}}]}"#;
+    #[test]
+    fn reads_what_claude_code_keeps() {
+        let p = claude_kept(r#"{"cachedUsageUtilization":{"fetchedAtMs":1797870207611,"utilization":{"five_hour":{"utilization":15,"resets_at":"1970-01-01T00:01:40+00:00"},"seven_day":{"utilization":17,"resets_at":null},"seven_day_opus":null}}}"#).unwrap();
+        assert_eq!((p.seen, p.windows), (1797870207, vec![win(15.0, 100, 18000), win(17.0, 0, 7 * DAY)]));
+        assert!(claude_kept("{}").is_none() && claude_kept("[").is_none());
+    }
     #[test]
     fn reads_the_claude_app() {
         let used = |now| claude_app(APP, now).unwrap().windows.iter().map(|w| w.used).collect::<Vec<_>>();

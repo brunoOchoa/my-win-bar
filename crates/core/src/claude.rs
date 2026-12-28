@@ -75,6 +75,33 @@ pub fn answer(allow: bool) -> String {
     let decision = if allow { json!({"behavior": "allow"}) } else { json!({"behavior": "deny", "message": "The user said no."}) };
     json!({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": decision}}).to_string()
 }
+/// How many tokens a conversation can have before Claude Code sums it up; that is what it counts its per cents from.
+/// `window` is all the model could take, and `n` what there is by now.
+pub fn room(model: &str, window: u64, n: u64, settings: &Value) -> u64 {
+    if settings.get("autoCompactEnabled").and_then(Value::as_bool) == Some(false) {
+        return window;
+    }
+    let size = |v: &Value| match v {
+        Value::String(s) => {
+            let s = s.trim().to_ascii_lowercase();
+            let (digits, by) = s.strip_suffix('k').map(|d| (d, 1e3)).or_else(|| s.strip_suffix('m').map(|d| (d, 1e6))).unwrap_or((&s, 1.0));
+            digits.parse::<f64>().ok().map(|d| (d * by) as u64)
+        }
+        v => v.as_u64(),
+    };
+    let told = [settings.pointer("/env/CLAUDE_CODE_AUTO_COMPACT_WINDOW"), settings.get("modelSettings").and_then(|m| m.get(model)?.get("autoCompactWindow")), settings.get("autoCompactWindow")];
+    let told = told.into_iter().flatten().find_map(size).map(|s| s.max(100_000));
+    // Left alone, those with a million do it at 400k, unless they are from before Opus 4.7.
+    let old = ["-4-0", "-4-1", "-4-2", "-4-5", "-4-6", "-3-"].iter().any(|v| model.contains(v));
+    let auto = if window >= 1_000_000 && !old { 400_000 } else { window };
+    let most = told.unwrap_or(auto).min(window);
+    // Some conversations are given more: one that has got that far is one of them.
+    if n > most {
+        window
+    } else {
+        most
+    }
+}
 /// Whether the end of a conversation shows that what was asked `at` that time has been answered: it has begun, or has come to
 /// an end without. The hook that asked does not learn of it.
 pub fn settled(tail: &str, ask: &Ask, at: i64) -> bool {
@@ -423,6 +450,17 @@ mod tests {
         assert!(ask("AskUserQuestion", json!({})).is_none());
         let lines = |what: String| Ask { key: "".into(), tool: "".into(), what, most: 1 }.lines();
         assert_eq!((lines("".into()), lines("a\nb".into()), lines("a".repeat(43)), lines("a".repeat(999))), (1, 2, 2, 4));
+    }
+    #[test]
+    fn context_counts_up_to_where_it_is_summed_up() {
+        let room = |m, w, n, s: Value| room(m, w, n, &s);
+        assert_eq!(room("claude-opus-5-6", 1_000_000, 189_000, json!({})), 400_000);
+        assert_eq!(room("claude-opus-5-6", 1_000_000, 450_000, json!({})), 1_000_000);
+        assert_eq!((room("claude-opus-4-6", 1_000_000, 1, json!({})), room("x", 200_000, 1, json!({}))), (1_000_000, 200_000));
+        let own = json!({"modelSettings": {"a": {"autoCompactWindow": 700_000}}, "autoCompactWindow": 300_000});
+        assert_eq!((room("a", 1_000_000, 1, own.clone()), room("b", 1_000_000, 1, own.clone()), room("b", 200_000, 1, own)), (700_000, 300_000, 200_000));
+        assert_eq!(room("a", 1_000_000, 1, json!({"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "500k"}})), 500_000);
+        assert_eq!(room("a", 1_000_000, 1, json!({"autoCompactEnabled": false})), 1_000_000);
     }
     #[test]
     fn an_answer_given_elsewhere_shows() {

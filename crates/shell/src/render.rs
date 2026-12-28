@@ -43,6 +43,8 @@ pub fn run(args: &[String]) -> Result<()> {
             Skin::Light
         } else if has("black") {
             Skin::Black
+        } else if has("liquid") {
+            Skin::Liquid
         } else {
             Skin::Smoke
         };
@@ -442,9 +444,12 @@ fn glass(p: &mut Painter, st: &State, what: &What, r: Rect) {
     let (pal, radius) = (views::palette(st, what), views::radius(what, r.h));
     for i in (1..=14).rev() {
         let g = i as f32 * 1.6;
-        p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if st.pal.dark { 0.018 } else { 0.007 }));
+        p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if st.pal.dark { 0.009 } else { 0.005 }));
     }
     p.fill_gradient(r, radius, &pal.tint, false);
+    let (w, h) = (r.w as u32, r.h as u32);
+    let light = Bitmap::new(w, h, smooth_compose::glass::gloss_pixels((w, h), radius.min(r.h / 2.0), 1.0, pal.gloss));
+    p.image(&light, r, 0.0, 1.0);
     p.stroke_gradient(r, radius, 1.0, &pal.rim);
 }
 
@@ -540,6 +545,7 @@ fn demo(skin: Skin, wall: Option<&str>, accent: Option<Color>) -> State {
     let dark = skin != Skin::Light;
     let mut cfg = Config::default();
     cfg.look.theme = match skin {
+        Skin::Liquid => Theme::Liquid,
         Skin::Smoke => Theme::Dark,
         Skin::Black => Theme::Black,
         Skin::Light => Theme::Light,

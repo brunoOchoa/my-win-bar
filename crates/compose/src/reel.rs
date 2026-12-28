@@ -204,7 +204,7 @@ impl Reel {
             let shadow = part(&visual)?;
             let small = |v: f32| ((v + 2.0 * l.reach) / COARSE).ceil().max(1.0);
             let (sw, sh) = (small(w), small(h));
-            let px = shadow_pixels((sw as u32, sh as u32), l.reach / COARSE, l.radius / COARSE, l.shadow);
+            let px = shadow_pixels((sw as u32, sh as u32), l.reach / COARSE, l.radius / COARSE, l.shadow * 1.5, false);
             shadow.SetContent(&self.paint(sw, sh, |p| p.raw(sw as u32, sh as u32, &px))?)?;
             shadow.SetTransform2(&fit(sw, sh, (-w / 2.0 - l.reach, -h / 2.0 - l.reach + l.reach * 0.22, w + 2.0 * l.reach, h + 2.0 * l.reach)))?;
 

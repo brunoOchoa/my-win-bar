@@ -10,6 +10,7 @@ use windows::Win32::System::WinRT::Graphics::Direct2D::*;
 pub enum Value {
     F32(f32),
     U32(u32),
+    Bool(bool),
 }
 
 #[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
@@ -22,6 +23,12 @@ pub struct Effect {
 impl Effect {
     pub fn saturation(source: IGraphicsEffectSource, amount: f32) -> IGraphicsEffect {
         Effect { id: CLSID_D2D1Saturation, values: vec![Value::F32(amount)], source }.into()
+    }
+    /// Every colour times `slope`, plus `lift`: bright things behind the glass stay behind it.
+    pub fn level(source: IGraphicsEffectSource, slope: f32, lift: f32) -> IGraphicsEffect {
+        let one = |lift, slope| [Value::F32(lift), Value::F32(slope), Value::Bool(false)];
+        let values = [one(lift, slope), one(lift, slope), one(lift, slope), one(0.0, 1.0)].into_iter().flatten().chain([Value::Bool(true)]).collect();
+        Effect { id: CLSID_D2D1LinearTransfer, values, source }.into()
     }
     pub fn blur(source: IGraphicsEffectSource, sigma: f32) -> IGraphicsEffect {
         // Deviation, optimisation (balanced), border (hard: no transparent edge creeping in).
@@ -51,6 +58,7 @@ impl IGraphicsEffectD2D1Interop_Impl for Effect_Impl {
     fn GetProperty(&self, i: u32) -> Result<IPropertyValue> {
         match self.values.get(i as usize) {
             Some(Value::F32(v)) => PropertyValue::CreateSingle(*v)?.cast(),
+            Some(Value::Bool(v)) => PropertyValue::CreateBoolean(*v)?.cast(),
             Some(Value::U32(v)) => PropertyValue::CreateUInt32(*v)?.cast(),
             None => Err(E_INVALIDARG.into()),
         }

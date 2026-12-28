@@ -52,7 +52,7 @@ choice!(
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(
     /// `Dark` is smoked and warm glass, `Black` nearly opaque and without a colour of its own.
-    Theme { Dark, Black, Light, Auto }
+    Theme { Liquid, Dark, Black, Light }
 );
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
@@ -332,7 +332,7 @@ impl Default for General {
 impl Default for Look {
     fn default() -> Self {
         Self {
-            theme: Theme::Auto,
+            theme: Theme::Dark,
             glass: Glass::Live,
             tint: 0.62,
             accent: crate::color::AMBER.hex(),

@@ -45,10 +45,10 @@ pub fn draw(ui: &mut Ui, step: u8) {
             ui.segments(
                 a.cut_top(42.0),
                 &[
+                    (tr("Liquid").into(), t == Theme::Liquid, set(Theme::Liquid)),
                     (tr("Smoked").into(), t == Theme::Dark, set(Theme::Dark)),
                     (tr("Black").into(), t == Theme::Black, set(Theme::Black)),
                     (tr("Light").into(), t == Theme::Light, set(Theme::Light)),
-                    (tr("Like Windows").into(), t == Theme::Auto, set(Theme::Auto)),
                 ],
             );
             a.cut_top(14.0);

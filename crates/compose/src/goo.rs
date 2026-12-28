@@ -196,12 +196,41 @@ impl Goo {
             rim.Shapes()?.Append(&line)?;
             lines.push((one, run));
         }
+        // The light inside the edge belongs to pieces with an edge of their own. Where they are one it is gone.
+        let apart = edge.map_or(if back { 0.2 } else { 0.8 }, |f| f.at);
+        let mut lights = vec![];
+        for (k, of) in chromes.iter().enumerate() {
+            let s = c.CreateSpriteVisual()?;
+            s.SetBrush(&of.gloss.Brush()?)?;
+            body.Children()?.InsertAtTop(&s)?;
+            let (offset, size, seen) = (c.CreateVector3KeyFrameAnimation()?, c.CreateVector2KeyFrameAnimation()?, c.CreateScalarKeyFrameAnimation()?);
+            for i in 0..=steps {
+                let at = i as f32 / steps as f32;
+                let m = birth.at(at * birth.time());
+                let r = outer(if k == 0 { m.panel } else { m.island });
+                offset.InsertKeyFrameWithEasingFunction(at, Vector3 { X: r.x, Y: r.y, Z: 0.0 }, &even)?;
+                size.InsertKeyFrameWithEasingFunction(at, Vector2 { X: r.w, Y: r.h }, &even)?;
+                let own = if back { 1.0 - at / apart.max(0.01) } else { (at - apart) / (1.0 - apart).max(0.01) };
+                // The island had its light before and has it again after.
+                let was = if k == 0 { 0.0 } else { 1.0 - if back { 1.0 - at } else { at } / 0.12 };
+                seen.InsertKeyFrameWithEasingFunction(at, own.max(was).clamp(0.0, 1.0), &even)?;
+            }
+            offset.SetDuration(span(time))?;
+            size.SetDuration(span(time))?;
+            seen.SetDuration(span(time))?;
+            lights.push((s, offset, size, seen));
+        }
         visual.Children()?.InsertAtTop(&body)?;
         visual.Children()?.InsertAtTop(&rim)?;
 
         geo.StartAnimation(h!("Path"), &run)?;
         for (one, run) in &lines {
             one.StartAnimation(h!("Path"), run)?;
+        }
+        for (s, offset, size, seen) in &lights {
+            s.StartAnimation(h!("Offset"), offset)?;
+            s.StartAnimation(h!("Size"), size)?;
+            s.StartAnimation(h!("Opacity"), seen)?;
         }
         low.StartAnimation(h!("Offset"), &down)?;
         shade.StartAnimation(h!("Offset"), &offset)?;
@@ -292,6 +321,9 @@ pub struct Pool {
     geo: CompositionPathGeometry,
     fill: [SpriteVisual; 2],
     shadows: Vec<(SpriteVisual, f32)>,
+    lights: Vec<SpriteVisual>,
+    /// Behind it is a picture of the wallpaper, which stays as big as the screen, see `Goo::new`.
+    still: bool,
     /// All of the screen but the glass that is held: what is under it does not show through.
     around: CompositionPathGeometry,
     roots: Vec<ContainerVisual>,
@@ -316,6 +348,14 @@ impl Pool {
             v.SetSize(whole)?;
             body.Children()?.InsertAtTop(v)?;
         }
+        let mut lights = vec![];
+        for g in glasses {
+            let s = c.CreateSpriteVisual()?;
+            s.SetBrush(&g.chrome.gloss.Brush()?)?;
+            body.Children()?.InsertAtTop(&s)?;
+            lights.push(s);
+        }
+        let still = look.backdrop.Size()? == whole;
         below.Children()?.InsertAtTop(&body)?;
         let rim = c.CreateShapeVisual()?;
         rim.SetSize(whole)?;
@@ -338,7 +378,7 @@ impl Pool {
         for r in &roots {
             r.SetClip(&c.CreateGeometricClipWithGeometry(&around)?)?;
         }
-        Ok(Pool { gfx: gfx.clone(), below, rim, geo, fill, shadows, around, roots, last: vec![], _bare: bare })
+        Ok(Pool { gfx: gfx.clone(), below, rim, geo, fill, shadows, lights, still, around, roots, last: vec![], _bare: bare })
     }
     /// Where the glasses are now, in the order they were given. The one that is `held` reaches out for the others by `melt` pixels.
     pub fn pour(&mut self, shapes: &[Shape], held: usize, melt: f32) -> Result<()> {
@@ -359,8 +399,7 @@ impl Pool {
         self.geo.SetPath(&path(&self.gfx, &lines)?)?;
         let b = bounds(lines.iter().flatten());
         for v in &self.fill {
-            // A picture of the wallpaper stays as big as the screen, see `Goo::new`.
-            if v == &self.fill[1] || v.Brush()?.cast::<CompositionSurfaceBrush>().is_err() {
+            if v == &self.fill[1] || !self.still {
                 v.SetOffset(Vector3 { X: b.x, Y: b.y, Z: 0.0 })?;
                 v.SetSize(Vector2 { X: b.w, Y: b.h })?;
             }
@@ -369,6 +408,10 @@ impl Pool {
             let (o, size) = cast(s.rect, *reach);
             v.SetOffset(o)?;
             v.SetSize(size)?;
+        }
+        for (v, s) in self.lights.iter().zip(shapes) {
+            v.SetOffset(Vector3 { X: s.rect.x, Y: s.rect.y, Z: 0.0 })?;
+            v.SetSize(Vector2 { X: s.rect.w, Y: s.rect.h })?;
         }
         self.last = blobs;
         Ok(())
