@@ -23,7 +23,7 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
 4. Os ajustes rápidos crescem a partir do ícone.
 5. Uma faixa diagonal de luz troca o tema claro e escuro.
 6. A capa da música sai da barra e vira o tocador.
-7. Ideia nossa: ao arrastar, as partes da barra grudam e se soltam das vizinhas.
+7. Ideia nossa: ao arrastar, as partes da barra grudam e se soltam das vizinhas. **Feito no Windows.**
 
 ## Onde está a gota
 - `crates/goo`: a matemática, sem Windows. `outline` junta retângulos arredondados numa só linha; `Birth` é o movimento; `Birth::film` faz

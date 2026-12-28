@@ -106,8 +106,8 @@ fn head(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>) {
 #[allow(clippy::too_many_arguments)]
 fn wide(ui: &mut Ui, r: Rect, glyph: char, title: &str, sub: &str, on: bool, act: Act, more: Option<Act>) {
     let c = ui.c;
-    ui.p.fill(r, 17.0, if on { c.accent.alpha(0.24) } else { c.card });
-    let s = ui.spot(r, &format!("{title}: {sub}"), 17.0, act);
+    ui.p.fill(r, 22.0, if on { c.accent.alpha(0.24) } else { c.card });
+    let s = ui.spot(r, &format!("{title}: {sub}"), 22.0, act);
     s.role = Role::Toggle(on);
     let mut a = r.inset(11.0, 0.0);
     let i = a.cut_left(36.0).center(36.0, 36.0);
@@ -117,7 +117,7 @@ fn wide(ui: &mut Ui, r: Rect, glyph: char, title: &str, sub: &str, on: bool, act
     if let Some(m) = more {
         let b = a.cut_right(22.0);
         ui.p.icon(g::RIGHT, b, 11.0, c.dim);
-        ui.spot(rect(b.x - 6.0, r.y, r.right() - b.x + 6.0, r.h), &format!("{title}: {}", tr("more")), 17.0, m);
+        ui.spot(rect(b.x - 6.0, r.y, r.right() - b.x + 6.0, r.h), &format!("{title}: {}", tr("more")), 22.0, m);
     }
     ui.text(title, rect(a.x, a.cy() - 18.0, a.w, 18.0), 13.0, 600, c.text);
     ui.text(sub, rect(a.x, a.cy() + 1.0, a.w, 16.0), 11.5, 400, c.dim);
@@ -126,10 +126,10 @@ fn wide(ui: &mut Ui, r: Rect, glyph: char, title: &str, sub: &str, on: bool, act
 fn small(ui: &mut Ui, r: Rect, glyph: char, label: &str, on: Option<bool>, act: Act) {
     let c = ui.c;
     let lit = on == Some(true);
-    ui.p.fill(r, 15.0, if lit { c.accent } else { c.card });
+    ui.p.fill(r, 20.0, if lit { c.accent } else { c.card });
     ui.p.icon(glyph, rect(r.x, r.y + 9.0, r.w, 24.0), 17.0, if lit { c.on_accent } else { c.text });
     ui.center(label, rect(r.x + 3.0, r.bottom() - 25.0, r.w - 6.0, 16.0), 10.8, 400, if lit { c.on_accent } else { c.dim });
-    let s = ui.spot(r, label, 15.0, act);
+    let s = ui.spot(r, label, 20.0, act);
     if let Some(v) = on {
         s.role = Role::Toggle(v);
     }
@@ -353,13 +353,13 @@ fn power(ui: &mut Ui, mut a: Rect) {
 
 fn choice(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {
     let c = ui.c;
-    ui.p.fill(r, 12.0, if on { c.accent.alpha(0.22) } else { c.card });
+    ui.p.fill(r, 18.0, if on { c.accent.alpha(0.22) } else { c.card });
     let mut a = r.inset(14.0, 0.0);
     if on {
         ui.p.icon(g::CHECK, a.cut_right(20.0), 13.0, c.accent);
     }
     ui.text(label, a, 13.0, if on { 600 } else { 400 }, c.text);
-    ui.spot(r, label, 12.0, act).role = Role::Radio(on);
+    ui.spot(r, label, 18.0, act).role = Role::Radio(on);
 }
 
 pub fn body(ui: &mut Ui, q: Quick) {
@@ -372,8 +372,8 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 let key = st.tray[i].pin_key.clone();
                 let label = tray_label(st, i);
                 let on = st.cfg.bar.tray_pins.contains(&key);
-                ui.p.fill(r, 13.0, c.card);
-                ui.toggle(r, 12.0, 13.0, on, &label, toggle_pin(key));
+                ui.p.fill(r, 18.0, c.card);
+                ui.toggle(r, 12.0, 18.0, on, &label, toggle_pin(key));
                 let mut row = r.inset(12.0, 0.0);
                 ui.picture(&IconRef::File(format!("tray:{i}")), row.cut_left(22.0).center(16.0, 16.0));
                 row.cut_left(10.0);

@@ -118,6 +118,9 @@ pub fn readable(mut out: Color) -> Color {
     out
 }
 
+/// The amber of the smoked look, used until another accent is chosen.
+pub const AMBER: Color = rgb(0xffab3d);
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
     pub dark: bool,
@@ -135,11 +138,12 @@ pub struct Palette {
     pub line: Color,
     pub accent: Color,
     pub on_accent: Color,
-    /// Glass tint, top and bottom.
-    pub tint: (Color, Color),
+    /// Glass tint, from the top down, and where each colour sits.
+    pub tint: [(f32, Color); 3],
     /// The opaque fallback when Windows' transparency effects are off.
     pub solid: Color,
-    pub rim: Color,
+    /// The edge of the glass, from the top left corner, which catches the light, to the bottom right one.
+    pub rim: [(f32, Color); 4],
     pub good: Color,
     pub warn: Color,
     pub bad: Color,
@@ -147,61 +151,75 @@ pub struct Palette {
 
 impl Palette {
     pub fn new(dark: bool, accent: Color, strength: f32) -> Self {
-        let (h, _, _) = accent.hsl();
+        let (h, s, _) = accent.hsl();
         let strength = strength.clamp(0.3, 0.95);
-        let on_accent = if accent.contrast(rgb(0x101014)) >= accent.contrast(Color::WHITE) { rgb(0x101014) } else { Color::WHITE };
+        // Nearly black, with a trace of the accent.
+        let ink = Color::from_hsl(h, s, 0.06);
+        let on_accent = if accent.contrast(ink) >= accent.contrast(Color::WHITE) { ink } else { Color::WHITE };
+        // The glass is smoked and warm whatever the accent is.
         if dark {
-            let base = Color::from_hsl(h, 0.16, 0.075);
-            let deep = Color::from_hsl(h, 0.20, 0.055);
+            let (base, deep) = (rgb(0x3c342e), rgb(0x141110));
+            let low = deep.alpha((strength + 0.16).min(0.97));
             Self {
                 dark,
-                text: rgb(0xf6f6f8),
-                dim: Color::WHITE.alpha(0.66),
-                faint: Color::WHITE.alpha(0.42),
-                card: Color::WHITE.alpha(0.065),
-                track: Color::WHITE.alpha(0.12),
-                well: Color::WHITE.alpha(0.065),
+                text: rgb(0xf6f1ea),
+                dim: rgb(0xb9b0a5),
+                faint: rgb(0xb9b0a5).alpha(0.66),
+                card: Color::WHITE.alpha(0.075),
+                track: Color::WHITE.alpha(0.15),
+                well: Color::WHITE.alpha(0.075),
                 raised: Color::WHITE.alpha(0.17),
-                glow: Color::WHITE.alpha(0.065),
+                glow: Color::WHITE.alpha(0.09),
                 line: Color::WHITE.alpha(0.09),
                 accent,
                 on_accent,
-                tint: (base.alpha(strength), deep.alpha((strength + 0.08).min(0.97))),
-                solid: Color::from_hsl(h, 0.10, 0.09),
-                rim: Color::WHITE.alpha(0.16),
+                tint: [(0.0, base.alpha(strength)), (0.45, low), (1.0, low)],
+                solid: rgb(0x211c19),
+                rim: [(0.0, rgb(0xffe2be).alpha(0.65)), (0.35, Color::WHITE.alpha(0.1)), (0.65, Color::WHITE.alpha(0.06)), (1.0, rgb(0xffbe6e).alpha(0.5))],
                 good: rgb(0x4ade80),
-                warn: rgb(0xfbbf24),
-                bad: rgb(0xf87171),
+                // Coral and crimson: a yellow would be lost next to amber.
+                warn: rgb(0xff7f50),
+                bad: rgb(0xff4f64),
             }
         } else {
             // White glass needs more body than black, or a dark wallpaper makes it look dirty.
             let strength = 1.0 - (1.0 - strength) * 0.62;
-            let base = Color::from_hsl(h, 0.30, 0.97);
+            let (base, deep) = (rgb(0xfffdfa), rgb(0xfff0e2));
+            let low = deep.alpha((strength + 0.06).min(0.97));
+            // Darker, but as colourful as before: amber mixed with black would be mud.
             let mut accent = accent;
             while accent.contrast(Color::WHITE) < 4.5 {
-                accent = accent.mix(Color::BLACK, 0.06);
+                let (h, s, l) = accent.hsl();
+                accent = Color::from_hsl(h, s, l * 0.96);
             }
             Self {
                 dark,
-                text: rgb(0x16161a),
-                dim: Color::BLACK.alpha(0.62),
-                faint: Color::BLACK.alpha(0.44),
-                card: Color::WHITE.alpha(0.46),
-                track: Color::BLACK.alpha(0.08),
-                well: Color::BLACK.alpha(0.055),
+                text: rgb(0x2a1a10),
+                dim: rgb(0x6f5a4b),
+                faint: rgb(0x6f5a4b).alpha(0.75),
+                card: Color::WHITE.alpha(0.55),
+                track: rgb(0x3c1e0a).alpha(0.12),
+                well: rgb(0x3c1e0a).alpha(0.07),
                 raised: Color::WHITE.alpha(0.88),
-                glow: Color::BLACK.alpha(0.045),
-                line: Color::BLACK.alpha(0.08),
+                glow: rgb(0x5a2d0a).alpha(0.08),
+                line: rgb(0x3c1e0a).alpha(0.1),
                 accent,
                 on_accent: Color::WHITE,
-                tint: (base.alpha(strength), base.mix(Color::from_hsl(h, 0.35, 0.9), 0.6).alpha((strength + 0.06).min(0.97))),
-                solid: Color::from_hsl(h, 0.16, 0.95),
-                rim: Color::WHITE.alpha(0.7),
+                tint: [(0.0, base.alpha(strength)), (0.45, low), (1.0, low)],
+                solid: rgb(0xfbf4ec),
+                rim: [(0.0, Color::WHITE), (0.4, Color::WHITE.alpha(0.4)), (0.65, Color::WHITE.alpha(0.3)), (1.0, Color::WHITE)],
                 good: rgb(0x16a34a),
-                warn: rgb(0xb45309),
-                bad: rgb(0xdc2626),
+                warn: rgb(0xc93a12),
+                bad: rgb(0xb80f3a),
             }
         }
+    }
+    /// The same with denser glass, for panels: there is more to read on them than on the bar.
+    pub fn panel(mut self) -> Self {
+        for (i, (_, c)) in self.tint.iter_mut().enumerate() {
+            c.a = (c.a + if i == 0 { 0.18 } else { 0.08 }).min(0.97);
+        }
+        self
     }
 }
 
@@ -232,6 +250,17 @@ mod tests {
         assert!(!(20.0..=330.0).contains(&h), "{h}");
         assert_eq!(accent(&img(0x404040, 100)), None);
         assert_eq!(accent(&[]), None);
+    }
+    #[test]
+    fn panels_are_denser_than_the_bar_and_never_opaque() {
+        for dark in [true, false] {
+            for strength in [0.3, 0.62, 0.95] {
+                let bar = Palette::new(dark, AMBER, strength);
+                for (a, b) in bar.tint.iter().zip(bar.panel().tint) {
+                    assert!(b.1.a >= a.1.a && b.1.a <= 0.97);
+                }
+            }
+        }
     }
     #[test]
     fn text_is_readable_on_every_accent() {

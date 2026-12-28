@@ -368,7 +368,10 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
             all.insert(key, view);
         }
         let p = &st.pal;
-        all.insert("palette".into(), serde_json::json!({ "accent": hex(p.accent), "text": hex(p.text), "dim": hex(p.dim), "rim": hex(p.rim), "top": hex(p.tint.0), "bottom": hex(p.tint.1) }));
+        all.insert(
+            "palette".into(),
+            serde_json::json!({ "accent": hex(p.accent), "text": hex(p.text), "dim": hex(p.dim), "rim": hex(p.rim[0].1), "top": hex(p.tint[0].1), "bottom": hex(p.tint[2].1) }),
+        );
     }
     let _ = std::fs::write(dir.join("layers.json"), serde_json::Value::Object(all).to_string());
     Ok(())
@@ -394,13 +397,14 @@ fn agent(title: &str, phase: Phase) -> Agent {
     Agent { id: title.into(), title: title.into(), project: "Notes".into(), run: String::new(), phase }
 }
 
-fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
+fn glass(p: &mut Painter, st: &State, what: &What, r: Rect) {
+    let (pal, radius) = (views::palette(st, what), views::radius(what, r.h));
     for i in (1..=14).rev() {
         let g = i as f32 * 1.6;
         p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if st.pal.dark { 0.018 } else { 0.007 }));
     }
-    p.fill_gradient(r, radius, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
-    p.stroke(r, radius, 1.0, st.pal.rim);
+    p.fill_gradient(r, radius, &pal.tint, false);
+    p.stroke_gradient(r, radius, 1.0, &pal.rim);
 }
 
 /// One view the way the compositor would show it.
@@ -471,13 +475,13 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
                 for (i, r) in all {
                     let r = r.offset(0.0, h - ctx.h);
                     let what = What::Island(i);
-                    glass(p, st, r, views::radius(&what, r.h));
+                    glass(p, st, &what, r);
                     view(p, st, ctx, &what, r);
                 }
             }
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
-                glass(p, st, r, views::radius(x, r.h));
+                glass(p, st, x, r);
                 view(p, st, ctx, x, r);
             }
         }

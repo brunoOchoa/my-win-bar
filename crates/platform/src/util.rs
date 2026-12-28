@@ -196,6 +196,43 @@ pub struct Monitor {
     pub scale: f32,
     pub primary: bool,
 }
+/// What a monitor is called.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Named {
+    /// Stays the same when screens are plugged in again in another order, unlike `DISPLAY1`.
+    pub key: String,
+    /// The name of the model, or nothing when it does not say.
+    pub label: String,
+}
+/// The names of these monitors, in the same order.
+pub fn names(of: &[Monitor]) -> Vec<Named> {
+    let known = targets().unwrap_or_default();
+    of.iter().map(|m| known.iter().find(|k| k.0 == m.name).map_or_else(|| Named { key: m.name.clone(), label: String::new() }, |k| k.1.clone())).collect()
+}
+fn targets() -> Option<Vec<(String, Named)>> {
+    use windows::Win32::Devices::Display::*;
+    unsafe {
+        let (mut np, mut nm) = (0, 0);
+        GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut np, &mut nm).ok().ok()?;
+        let (mut paths, mut modes) = (vec![DISPLAYCONFIG_PATH_INFO::default(); np as usize], vec![DISPLAYCONFIG_MODE_INFO::default(); nm as usize]);
+        QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut np, paths.as_mut_ptr(), &mut nm, modes.as_mut_ptr(), None).ok().ok()?;
+        paths.truncate(np as usize);
+        let name = |p: &DISPLAYCONFIG_PATH_INFO| {
+            let mut s = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
+            s.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+            s.header.size = size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32;
+            (s.header.adapterId, s.header.id) = (p.sourceInfo.adapterId, p.sourceInfo.id);
+            let mut t = DISPLAYCONFIG_TARGET_DEVICE_NAME::default();
+            t.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
+            t.header.size = size_of::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() as u32;
+            (t.header.adapterId, t.header.id) = (p.targetInfo.adapterId, p.targetInfo.id);
+            let ok = DisplayConfigGetDeviceInfo(&mut s.header) == 0 && DisplayConfigGetDeviceInfo(&mut t.header) == 0;
+            let n = Named { key: text(&t.monitorDevicePath), label: text(&t.monitorFriendlyDeviceName) };
+            (ok && !n.key.is_empty()).then(|| (text(&s.viewGdiDeviceName), n))
+        };
+        Some(paths.iter().filter_map(name).collect())
+    }
+}
 pub fn monitors() -> Vec<Monitor> {
     unsafe extern "system" fn add(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> BOOL {
         unsafe {

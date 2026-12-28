@@ -184,15 +184,23 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
     t.starts_with('#').then(|| smooth_core::color::Color::parse(t)).flatten()
 }
 
+/// The colours of a surface: glass one reads on is denser than the bar.
+pub fn palette(st: &State, w: &What) -> smooth_core::color::Palette {
+    match w {
+        What::Island(_) => st.pal,
+        _ => st.pal.panel(),
+    }
+}
+
 /// Corner radius of the glass.
 pub fn radius(w: &What, h: f32) -> f32 {
     match w {
-        What::Island(_) => (h / 2.0).min(24.0),
-        What::Menu(_) => 18.0,
+        What::Island(_) => (h / 2.0).min(26.0),
+        What::Menu(_) => 22.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
-        What::Widget(_) | What::Weather | What::Windows(_) => 24.0,
-        _ => 28.0,
+        What::Widget(_) | What::Weather | What::Windows(_) => 30.0,
+        _ => 38.0,
     }
 }
 

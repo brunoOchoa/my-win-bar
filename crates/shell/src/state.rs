@@ -432,13 +432,17 @@ pub struct State {
     pub monitor: isize,
     /// The main one of the screens with a bar.
     pub main: isize,
+    /// How many screens have a bar.
+    pub bars: usize,
+    /// All the screens, with their names. The main one comes first.
+    pub displays: Vec<(os::util::Named, os::util::Monitor)>,
     pub claude_ready: bool,
     pub autostart: bool,
 }
 
 impl State {
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
-        let accent = smooth_core::color::rgb(0x7aa2f7);
+        let accent = smooth_core::color::AMBER;
         let now = os::util::local_now();
         State {
             pal: Palette::new(true, accent, cfg.look.tint),
@@ -512,6 +516,8 @@ impl State {
             switch: vec![],
             monitor: 0,
             main: 0,
+            bars: 1,
+            displays: vec![],
             claude_ready: false,
             autostart: false,
         }
@@ -572,7 +578,7 @@ impl State {
     /// Whether the bar of a screen leaves out what is on the others.
     fn own_only(&self, monitor: isize) -> bool {
         let b = &self.cfg.bar;
-        b.all_screens && (b.apps_on == AppsOn::Own || b.apps_on == AppsOn::MainAndOwn && monitor != self.main)
+        self.bars > 1 && (b.apps_on == AppsOn::Own || b.apps_on == AppsOn::MainAndOwn && monitor != self.main)
     }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
@@ -668,6 +674,7 @@ mod tests {
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.main = 1;
+        st.bars = 2;
         for (hwnd, id, monitor) in [(10, "a", 1), (11, "a", 2), (12, "b", 1)] {
             st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: false, monitor });
             st.owner.insert(hwnd, id.into());
@@ -684,7 +691,7 @@ mod tests {
         st.cfg.bar.apps_on = AppsOn::Own;
         assert_eq!((shown(&st, 1), shown(&st, 2)), ("pin0 a1 b1".into(), "a1".into()));
         // With a single bar nothing may go missing.
-        st.cfg.bar.all_screens = false;
+        st.bars = 1;
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
     }
     #[test]

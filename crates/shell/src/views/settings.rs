@@ -15,7 +15,7 @@ pub const W: f32 = 880.0;
 pub const H: f32 = 620.0;
 const NAV: f32 = 216.0;
 const ROW_PAD: f32 = 16.0;
-const ROW_RADIUS: f32 = 14.0;
+const ROW_RADIUS: f32 = 18.0;
 
 fn page(p: Page) -> (char, &'static str) {
     match p {
@@ -241,7 +241,17 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
-            if cfg.bar.all_screens {
+            let keys: Vec<String> = st.displays.iter().map(|d| d.0.key.clone()).collect();
+            if keys.len() > 1 {
+                for (n, ((name, m), on)) in st.displays.iter().zip(cfg.bar.on_screens(&keys)).enumerate() {
+                    let label = if name.label.is_empty() { format!("{} {}", tr("Screen"), n + 1) } else { name.label.clone() };
+                    let size = format!("{} × {}", m.w, m.h);
+                    let sub = if m.primary { format!("{} · {size}", tr("Main screen")) } else { size };
+                    let (key, keys) = (name.key.clone(), keys.clone());
+                    l.switch(&label, &sub, on, Act::Set(Rc::new(move |c| c.bar.flip_screen(&key, &keys))));
+                }
+            }
+            if st.bars > 1 {
                 l.pick(
                     tr("Open apps"),
                     tr("On the bar of each screen"),
@@ -494,7 +504,7 @@ fn accent(l: &mut List) {
     let cur = st.cfg.look.accent.clone();
     let Some(q) = l.row(tr("Accent"), tr("Automatic follows the wallpaper"), 321.0) else { return };
     let c = l.ui.c;
-    let choices = ["", "windows", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
+    let choices = ["", "windows", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#ffab3d", "#facc15", "#4ade80", "#2dd4bf"];
     let mut x = q.right();
     for hex in choices.iter().rev() {
         let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);

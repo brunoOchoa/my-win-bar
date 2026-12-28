@@ -6,9 +6,10 @@ use crate::surface::{px, Cx, Place, Surface};
 use crate::ui::{Ctx, Spot};
 use crate::views;
 use crate::win;
+use smooth_compose::goo::{Cling, Pool};
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
-use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
+use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape, Thumbs};
 use smooth_core::config::{Edge, Island};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
@@ -128,6 +129,15 @@ pub enum Slot {
     Bar(Island),
 }
 
+struct Sticky {
+    pool: Pool,
+    /// In the order the pool knows them. The dragged one is `held`.
+    islands: Vec<Island>,
+    held: usize,
+    cling: Cling,
+    at: Instant,
+}
+
 pub struct Overlay {
     pub m: Monitor,
     pub scale: f32,
@@ -166,6 +176,8 @@ pub struct Overlay {
     fading_drags: Vec<(ContainerVisual, Instant)>,
     /// Only one screenshot can own the pill. Fading clipboard drags are independent.
     shot_flight: Option<ContainerVisual>,
+    /// The islands run into each other while one of them is dragged.
+    sticky: Option<Sticky>,
     /// What is being dragged out of the stash.
     held: Option<Held>,
     region: Vec<(i32, i32, i32, i32, i32)>,
@@ -232,6 +244,7 @@ impl Overlay {
             leaving: vec![],
             fading_drags: vec![],
             shot_flight: None,
+            sticky: None,
             held: None,
             region: vec![],
             side: Side::Here,
@@ -274,6 +287,7 @@ impl Overlay {
             }
             None => Backdrop::Live,
         };
+        self.sticky = None;
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
@@ -367,7 +381,7 @@ impl Overlay {
                         None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };
-                    s.update(&cx, &what, *r, dirty, spring)?;
+                    s.update(&cx, &self.style, &what, *r, dirty, spring)?;
                     if opens || held {
                         s.glass.lift(0.0, motion.feedback())?;
                         // Panels lie above the other islands.
@@ -440,7 +454,7 @@ impl Overlay {
                     let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
                     // From one app to the next the pointer is waiting for the pictures.
                     let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
-                    s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
+                    s.update(&cx, &self.style, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
                 }
                 (None, Some(p)) => {
                     let r = rect_of(&p);
@@ -473,11 +487,57 @@ impl Overlay {
             }
         }
         self.haul(st, motion, shown.cargo.as_ref(), dirty)?;
+        self.stick(st, motion, shown.held.map(|h| h.0).filter(|_| shown.panel.is_none()), panel.is_some());
         if self.cargo.is_none() {
             self.pictures(motion);
         }
         self.mask(st);
         Ok(())
+    }
+
+    /// While an island is dragged, it and its neighbours are liquid.
+    fn stick(&mut self, st: &State, motion: Motion, held: Option<Island>, over: bool) {
+        let islands: Vec<Island> = self.bar.iter().map(|b| b.0).filter(|i| self.side.shows(*i)).collect();
+        if let Some(s) = &mut self.sticky {
+            let same = s.islands.len() == islands.len() && s.islands.iter().all(|i| islands.contains(i));
+            if over || !same || held.is_some_and(|h| h != s.islands[s.held]) {
+                self.sticky = None;
+            } else {
+                s.cling.hold(held.is_some());
+            }
+        }
+        if let (None, Some(h)) = (&self.sticky, held.filter(|_| !motion.drip(false).is_zero())) {
+            let Some(k) = islands.iter().position(|i| *i == h) else { return };
+            let glasses: Vec<&Glass> = self.bar.iter().filter(|b| islands.contains(&b.0)).map(|b| &b.1.glass).collect();
+            let x = glasses[k].target().rect.cx() / self.scale;
+            // Without it the islands are just dragged.
+            if let Ok(pool) = Pool::new(&self.gfx, &glasses, k, &views::palette(st, &What::Island(h)), &self.bars, &self.panels) {
+                self.sticky = Some(Sticky { pool, islands, held: k, cling: Cling::new(x), at: Instant::now() });
+            }
+        }
+        self.pour(Instant::now());
+    }
+    /// The next frame of the liquid, and when there is another one. Only while something moves.
+    fn pour(&mut self, now: Instant) -> Option<Instant> {
+        const FRAME: Duration = Duration::from_millis(8);
+        let s = self.sticky.as_mut()?;
+        let glasses: Vec<&Glass> = s.islands.iter().filter_map(|i| self.bar.iter().find(|b| b.0 == *i)).map(|b| &b.1.glass).collect();
+        let mut shapes: Vec<Shape> = glasses.iter().map(|g| g.shape(now)).collect();
+        let dt = now.saturating_duration_since(s.at).as_secs_f32().min(0.05);
+        s.at = now;
+        let r = &mut shapes[s.held].rect;
+        let x = r.cx() / self.scale;
+        s.cling.step(dt, x);
+        let tail = s.cling.tail(x) * self.scale;
+        *r = rect(r.x + tail.min(0.0), r.y, r.w + tail.abs(), r.h);
+        let me = shapes[s.held].rect;
+        let over = shapes.iter().enumerate().filter(|o| o.0 != s.held).map(|(_, o)| me.right().min(o.rect.right()) - me.x.max(o.rect.x)).fold(0.0, f32::max);
+        if s.cling.over() || s.pool.pour(&shapes, s.held, s.cling.melt(over / self.scale) * self.scale).is_err() {
+            self.sticky = None;
+            return None;
+        }
+        let rests = s.cling.still(x) && glasses.iter().all(|g| g.settled(now));
+        (!rests).then_some(now + FRAME)
     }
 
     /// The picture of a carried window, if any of it is on this screen.
@@ -500,7 +560,7 @@ impl Overlay {
         let size = (self.m.w as f32, self.m.h as f32);
         let card = cargo.and_then(|c| Some((What::Carried(c.win), self.card(c)?)));
         match (self.cargo.as_mut(), &card) {
-            (Some(s), Some((what, r))) => s.update(&cx, what, *r, dirty, None)?,
+            (Some(s), Some((what, r))) => s.update(&cx, &self.style, what, *r, dirty, None)?,
             (None, Some((what, r))) => {
                 // At once: it takes the place of what the pointer was on.
                 let s = Surface::new(&cx, &self.style, size, what, *r, (0.0, 0.0))?;
@@ -908,6 +968,7 @@ impl Overlay {
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             soon(s.tick(now));
         }
+        soon(self.pour(now));
         self.leaving.retain_mut(|(s, c)| {
             let t = s.tick(now);
             soon(t);

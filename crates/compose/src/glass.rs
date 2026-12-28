@@ -40,23 +40,34 @@ pub enum Backdrop {
 
 pub struct GlassStyle {
     pub backdrop: Backdrop,
-    pub shadow: CompositionNineGridBrush,
     pub shadow_reach: f32,
+    gfx: Rc<Gfx>,
+    strength: f32,
+    /// One for each roundness, painted when it is first needed.
+    shadows: RefCell<Vec<(u32, CompositionNineGridBrush)>>,
 }
 
 impl GlassStyle {
     pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32) -> Result<GlassStyle> {
-        let (reach, corner) = ((34.0 * scale).round(), (22.0 * scale).round());
+        Ok(GlassStyle { backdrop, shadow_reach: (34.0 * scale).round(), gfx: gfx.clone(), strength, shadows: Default::default() })
+    }
+    /// The shadow of glass with such corners. A rounder one would show dark tips of a shadow made for a sharper one.
+    fn shadow(&self, corner: f32) -> Result<CompositionNineGridBrush> {
+        let (gfx, reach, corner) = (&self.gfx, self.shadow_reach, corner.round());
+        if let Some(s) = self.shadows.borrow().iter().find(|s| s.0 == corner as u32) {
+            return Ok(s.1.clone());
+        }
         let inset = reach + corner;
         let n = (inset * 2.0) as u32 + 2;
-        let px = shadow_pixels(n, reach, corner, strength);
+        let px = shadow_pixels(n, reach, corner, self.strength);
         let layer = gfx.layer()?;
         layer.paint(n as f32, n as f32, 1.0, |p| p.raw(n, n, &px))?;
         layer.stretch()?;
         let nine = gfx.compositor.CreateNineGridBrush()?;
         nine.SetInsets(inset)?;
         nine.SetSource(layer.brush())?;
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach })
+        self.shadows.borrow_mut().push((corner as u32, nine.clone()));
+        Ok(nine)
     }
 }
 
@@ -93,7 +104,13 @@ pub(crate) struct Chrome {
     pub tint: SpriteVisual,
     pub shadow: SpriteVisual,
     pub rim: ShapeVisual,
+    /// How far the shadow reaches.
+    pub reach: Cell<f32>,
     hidden: Cell<u32>,
+}
+/// Where the picture of a shadow goes for glass at `r`.
+pub(crate) fn cast(r: Rect, reach: f32) -> (Vector3, Vector2) {
+    (Vector3 { X: r.x - reach, Y: r.y - reach + (reach * 0.18).round(), Z: 0.0 }, Vector2 { X: r.w + reach * 2.0, Y: r.h + reach * 2.0 })
 }
 /// Keeps a chrome out of sight for as long as it lives.
 pub(crate) struct Bare(Rc<Chrome>);
@@ -124,7 +141,7 @@ pub struct Glass {
     gfx: Rc<Gfx>,
     pub root: ContainerVisual,
     props: CompositionPropertySet,
-    chrome: Rc<Chrome>,
+    pub(crate) chrome: Rc<Chrome>,
     /// While it is liquid.
     goo: RefCell<Option<Goo>>,
     /// Clipped to the shape; its origin is the overlay's origin.
@@ -201,7 +218,7 @@ impl Glass {
             gfx: gfx.clone(),
             root,
             props,
-            chrome: Rc::new(Chrome { backdrop, tint, shadow, rim, hidden: Cell::new(0) }),
+            chrome: Rc::new(Chrome { backdrop, tint, shadow, rim, reach: Cell::new(0.0), hidden: Cell::new(0) }),
             goo: RefCell::new(None),
             content,
             above,
@@ -232,7 +249,8 @@ impl Glass {
         Ok(x)
     }
 
-    pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
+    /// `radius` is that of its corners once it rests, in pixels.
+    pub fn style(&self, s: &GlassStyle, radius: f32, p: &Palette) -> Result<()> {
         let c = &self.gfx.compositor;
         match &s.backdrop {
             Backdrop::Live => {
@@ -274,18 +292,21 @@ impl Glass {
         let tint = c.CreateLinearGradientBrush()?;
         tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         tint.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.tint.0))?)?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
+        for (at, col) in p.tint {
+            tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(col))?)?;
+        }
         self.chrome.tint.SetBrush(&tint)?;
 
         let rim = c.CreateLinearGradientBrush()?;
         rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
-        rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
+        rim.SetEndPoint(Vector2 { X: 1.0, Y: 1.0 })?;
+        for (at, col) in p.rim {
+            rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(col))?)?;
+        }
         self.chrome.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
 
-        self.chrome.shadow.SetBrush(&s.shadow)?;
+        self.chrome.shadow.SetBrush(&s.shadow(radius)?)?;
+        self.chrome.reach.set(s.shadow_reach);
         let r = s.shadow_reach;
         self.chrome.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
         self.chrome.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)

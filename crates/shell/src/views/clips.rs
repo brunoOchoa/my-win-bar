@@ -40,11 +40,11 @@ pub fn draw(ui: &mut Ui) {
         let b = top.cut_left(TOP);
         top.cut_left(10.0);
         // The shape of the field it stands next to.
-        ui.p.fill(b, 14.0, c.well);
+        ui.p.fill(b, 24.0, c.well);
         ui.p.icon(g::DELETE, b, 16.0, c.dim);
         let clear = tr("Clear everything");
         // Without words on it, it says them when pointed at.
-        ui.spot(b, clear, 14.0, Act::StashClear).tip = Some(clear.to_string());
+        ui.spot(b, clear, 24.0, Act::StashClear).tip = Some(clear.to_string());
     }
     ui.field(top, Field::Clips, tr("Search what you copied"), Some(g::SEARCH), 15.0);
     a.cut_top(12.0);

@@ -171,7 +171,7 @@ pub struct Look {
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
-    /// `#rrggbb`; empty follows the wallpaper.
+    /// `#rrggbb`; empty follows the wallpaper. Amber until something is chosen.
     pub accent: String,
     pub font: String,
     pub style: MotionStyle,
@@ -185,8 +185,11 @@ pub struct Look {
 pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
+    /// On all of them, also on those that are connected later.
     pub all_screens: bool,
-    /// Only with a bar on every screen.
+    /// Otherwise on these. None of them, or none that is connected, means the main one.
+    pub screens: Vec<String>,
+    /// Only with more than one bar.
     pub apps_on: AppsOn,
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
@@ -327,13 +330,38 @@ impl Default for Look {
             theme: Theme::Auto,
             glass: Glass::Live,
             tint: 0.62,
-            accent: String::new(),
+            accent: crate::color::AMBER.hex(),
             font: String::new(),
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
             marquee: true,
             album_colour: true,
         }
+    }
+}
+impl Bar {
+    /// Which of the connected screens get a bar. The main one comes first in `all`.
+    pub fn on_screens(&self, all: &[String]) -> Vec<bool> {
+        let mut on: Vec<bool> = all.iter().map(|k| self.all_screens || self.screens.contains(k)).collect();
+        if let (false, Some(main)) = (on.contains(&true), on.first_mut()) {
+            *main = true;
+        }
+        on
+    }
+    /// Give a screen a bar or take it away. The last one stays, or there would be no way back.
+    pub fn flip_screen(&mut self, key: &str, all: &[String]) {
+        let on = self.on_screens(all);
+        let mut now: Vec<String> = all.iter().zip(on).filter(|s| s.1).map(|s| s.0.clone()).collect();
+        if !now.iter().any(|k| k == key) {
+            now.push(key.into());
+        } else if now.len() > 1 {
+            now.retain(|k| k != key);
+        } else {
+            return;
+        }
+        // What was chosen for screens that are not there now is not forgotten.
+        now.extend(self.screens.iter().filter(|k| !all.contains(k)).cloned());
+        (self.screens, self.all_screens) = (now, false);
     }
 }
 impl Default for Bar {
@@ -343,6 +371,7 @@ impl Default for Bar {
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             all_screens: true,
+            screens: vec![],
             apps_on: AppsOn::Everywhere,
             floating_panels: true,
             hide: Hide::Never,
@@ -492,11 +521,29 @@ mod tests {
     }
 
     #[test]
+    fn a_bar_on_some_screens() {
+        let all = ["a", "b", "c"].map(String::from);
+        let mut b = Bar::default();
+        assert_eq!(b.on_screens(&all), [true; 3]);
+        b.flip_screen("a", &all);
+        assert_eq!((b.all_screens, b.on_screens(&all)), (false, vec![false, true, true]));
+        b.flip_screen("c", &all);
+        b.flip_screen("b", &all);
+        assert_eq!(b.on_screens(&all), [false, true, false], "the last one stays");
+        assert_eq!(b.on_screens(&all[..1]), [true], "without the chosen one it is on the main one");
+        b.flip_screen("c", &["a", "c"].map(String::from));
+        assert_eq!(b.on_screens(&all), [true, true, true]);
+        b = Bar { all_screens: false, ..Bar::default() };
+        assert_eq!(b.on_screens(&all), [true, false, false]);
+        assert!(b.on_screens(&[]).is_empty());
+    }
+    #[test]
     fn round_trip() {
         let mut c = Config::default();
         c.bar.icons.insert("app".into(), "C:\\x.png".into());
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
+        c.bar.screens = vec![r"\\?\DISPLAY#X".into()];
         assert!(Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = false;
         assert!(!c.bar.order.contains(&Island::ShowDesktop));

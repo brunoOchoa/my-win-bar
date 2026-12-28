@@ -140,6 +140,8 @@ pub struct Moment {
     pub panel: Blob,
     /// How much of what is in the panel can be seen.
     pub content: f32,
+    /// How much of a shadow the panel has. On the island there is one already, and two would be too dark.
+    pub shadow: f32,
 }
 
 impl Birth {
@@ -155,7 +157,7 @@ impl Birth {
     pub fn at(&self, t: f32) -> Moment {
         let (o, b) = (self.island, self.panel);
         if t >= self.time() {
-            return if self.back { Moment { panel: o.melting(0.0), content: 0.0 } } else { Moment { panel: b.melting(0.0), content: 1.0 } };
+            return if self.back { Moment { panel: o.melting(0.0), content: 0.0, shadow: 0.0 } } else { Moment { panel: b.melting(0.0), content: 1.0, shadow: 1.0 } };
         }
         let t = t.max(0.0);
         let u = smooth(0.0, self.time(), t);
@@ -165,11 +167,12 @@ impl Birth {
             let late = spring(t - 0.07, 17.0, 0.86);
             (spring(t, 15.0, 0.82), late, spring(t, 16.5, 0.76), spring(t, 16.0, 0.9).min(1.0), 46.0 * self.scale * (1.0 - smooth(0.26, 0.52, t)), smooth(0.13, 0.34, t))
         };
+        let shadow = if self.back { 1.0 - smooth(0.45, 1.0, u) } else { smooth(0.0, 0.24, t) };
         // The far edge leads whether the panel is above the island or below it.
         let (top, bottom) = if b.y < o.y { (far, near) } else { (near, far) };
         let (l, r) = (mix(o.x, b.x, side), mix(o.x + o.w, b.x + b.w, side));
         let (c, d) = (mix(o.y, b.y, top), mix(o.y + o.h, b.y + b.h, bottom));
-        Moment { panel: Blob { x: l, y: c, w: (r - l).max(8.0), h: (d - c).max(8.0), r: mix(o.r, b.r, round), melt }, content }
+        Moment { panel: Blob { x: l, y: c, w: (r - l).max(8.0), h: (d - c).max(8.0), r: mix(o.r, b.r, round), melt }, content, shadow }
     }
 
     /// The whole of it as pictures to be blended, for whoever can only turn one path into another of the same build.
@@ -245,6 +248,62 @@ fn even(c: &Contour) -> Contour {
     out
 }
 
+/// How a part of the bar sticks to the others while it is dragged: the reach grows when it is taken, wanes when it is let go,
+/// and a tail of it stays behind when it is moved fast. Lengths are units of the interface, times are seconds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cling {
+    melt: f32,
+    held: bool,
+    /// How long ago it was let go.
+    gone: f32,
+    /// Where the tail is.
+    tail: f32,
+}
+impl Cling {
+    /// How far it reaches at most, for the neighbours that lie 8 apart to be drawn in well before they touch.
+    pub const REACH: f32 = 30.0;
+    const TAIL: f32 = 16.0;
+    const LETTING_GO: f32 = 0.33;
+
+    /// `x` is the middle of the part.
+    pub fn new(x: f32) -> Cling {
+        Cling { melt: 0.0, held: true, gone: 0.0, tail: x }
+    }
+    pub fn hold(&mut self, held: bool) {
+        if self.held == held {
+            return;
+        }
+        self.held = held;
+        self.gone = 0.0;
+    }
+    /// `dt` later its middle is at `x`.
+    pub fn step(&mut self, dt: f32, x: f32) {
+        if self.held {
+            self.melt = (self.melt + 240.0 * dt).min(Self::REACH);
+        } else {
+            self.melt *= (-13.4 * dt).exp();
+            self.gone += dt;
+        }
+        let behind = ((self.tail - x) * (-16.0 * dt).exp()).clamp(-Self::TAIL, Self::TAIL);
+        self.tail = x + if behind.abs() < 0.1 { 0.0 } else { behind };
+    }
+    /// `over`: how far it lies over another one. There is nothing to reach for then, and the two would only swell.
+    pub fn melt(&self, over: f32) -> f32 {
+        self.melt * (1.0 - 0.8 * smooth(0.0, 20.0, over))
+    }
+    /// How far the tail sticks out: to the left when negative.
+    pub fn tail(&self, x: f32) -> f32 {
+        (self.tail - x).clamp(-Self::TAIL, Self::TAIL)
+    }
+    /// Nothing changes any more as long as the part stays where it is.
+    pub fn still(&self, x: f32) -> bool {
+        self.held && self.melt >= Self::REACH && self.tail(x) == 0.0
+    }
+    pub fn over(&self) -> bool {
+        !self.held && self.gone >= Self::LETTING_GO
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,6 +360,37 @@ mod tests {
         let home = Birth { back: true, ..b };
         assert_eq!(home.at(0.0).panel, PANEL);
         assert_eq!(home.at(home.time()).panel, ISLAND);
+    }
+    #[test]
+    fn a_dragged_part_sticks_and_comes_off() {
+        let pill = |x: f32| Blob { x, y: 0.0, w: 100.0, h: 40.0, r: 20.0, melt: 0.0 };
+        let pieces = |gap: f32, melt: f32| outline(&[pill(0.0), pill(100.0 + gap).melting(melt)]).len();
+        assert_eq!((pieces(8.0, 0.0), pieces(8.0, Cling::REACH)), (2, 1), "neighbours stick");
+        assert_eq!(pieces(24.0, Cling::REACH), 2, "further away it comes off");
+    }
+    #[test]
+    fn clinging_comes_to_rest() {
+        let mut c = Cling::new(50.0);
+        c.step(0.016, 90.0);
+        assert!(c.tail(90.0) < -10.0 && !c.still(90.0), "the tail is behind");
+        for _ in 0..60 {
+            c.step(0.016, 90.0);
+        }
+        assert!(c.still(90.0) && !c.over());
+        c.hold(false);
+        for _ in 0..21 {
+            c.step(0.016, 90.0);
+        }
+        assert!(c.over() && c.melt(0.0) < 1.0);
+    }
+    #[test]
+    fn the_shadow_comes_and_goes_without_a_jump() {
+        for back in [false, true] {
+            let b = Birth { island: ISLAND, panel: PANEL, back, scale: 1.0 };
+            let v: Vec<f32> = (0..=100).map(|i| b.at(b.time() * i as f32 / 100.0).shadow).collect();
+            assert_eq!((v[0], v[100]), if back { (1.0, 0.0) } else { (0.0, 1.0) });
+            assert!(v.windows(2).all(|w| (w[0] - w[1]).abs() < 0.06 && (w[0] >= w[1]) >= back), "{v:?}");
+        }
     }
     #[test]
     fn a_film_can_be_blended() {

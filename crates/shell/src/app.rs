@@ -1224,8 +1224,11 @@ impl App {
     fn monitors(&self) -> Vec<util::Monitor> {
         let all = util::monitors();
         match self.run.screens {
-            0 if self.st.cfg.bar.all_screens => all,
-            0 => all.into_iter().take(1).collect(),
+            0 => {
+                let keys: Vec<String> = util::names(&all).into_iter().map(|n| n.key).collect();
+                let on = self.st.cfg.bar.on_screens(&keys);
+                all.into_iter().zip(on).filter(|m| m.1).map(|m| m.0).collect()
+            }
             bits => all.into_iter().enumerate().filter(|(n, _)| bits >> n & 1 == 1).map(|m| m.1).collect(),
         }
     }
@@ -1239,6 +1242,9 @@ impl App {
         }
         self.st.monitor = self.screens.first().map_or(0, |s| s.m.id);
         self.st.main = self.st.monitor;
+        self.st.bars = self.screens.len();
+        let all = util::monitors();
+        self.st.displays = util::names(&all).into_iter().zip(all).collect();
         let px = if self.screens.iter().any(|s| s.scale > 1.55) { 96 } else { 64 };
         if crate::icons::SIZE.swap(px, Relaxed) != px {
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
@@ -2124,7 +2130,7 @@ impl App {
             }
             self.after(Tick::Restyle, 25);
         }
-        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.all_screens != now.bar.all_screens {
+        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || (was.bar.all_screens, &was.bar.screens) != (now.bar.all_screens, &now.bar.screens) {
             let open = self.shown.panel.clone();
             self.start_over();
             // Stay in the settings while trying things out.

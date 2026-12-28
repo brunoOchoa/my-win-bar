@@ -263,6 +263,17 @@ impl<'a> Painter<'a> {
             unsafe { self.dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: q, radiusY: q }, &b, width, None) }
         }
     }
+    /// An outline whose colour runs from the top left corner to the bottom right one.
+    pub fn stroke_gradient(&self, a: Rect, radius: f32, width: f32, stops: &[(f32, Color)]) {
+        let a = a.inset(width / 2.0, width / 2.0);
+        let q = (radius - width / 2.0).max(0.0).min(a.w / 2.0).min(a.h / 2.0);
+        // Straight across the corners of the unit square, stretched with it, as the compositor does.
+        let k = 2.0 * a.w * a.h / (a.w * a.w + a.h * a.h).max(1.0);
+        let (dx, dy) = (a.h * k / 2.0, a.w * k / 2.0);
+        if let Some(b) = self.gradient(stops, (a.cx() - dx, a.cy() - dy), (a.cx() + dx, a.cy() + dy)) {
+            unsafe { self.dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: q, radiusY: q }, &b, width, None) }
+        }
+    }
     pub fn circle(&self, x: f32, y: f32, radius: f32, col: Color) {
         if let Some(b) = self.brush(col) {
             unsafe { self.dc.FillEllipse(&D2D1_ELLIPSE { point: v2(x, y), radiusX: radius, radiusY: radius }, &b) }
