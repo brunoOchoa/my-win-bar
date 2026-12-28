@@ -1394,6 +1394,7 @@ impl App {
         self.take_keys();
         let g = &self.st.cfg.general;
         let on = !self.run.trial;
+        let snapped = on.then(taskbar::Snapped::now);
         if on && g.replace_taskbar {
             taskbar::hide();
             self.after(Tick::Cover, 500);
@@ -1406,6 +1407,9 @@ impl App {
             self.st.tray.clear();
         }
         self.reserve();
+        if let Some(s) = snapped {
+            s.follow();
+        }
     }
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
     fn reserve(&mut self) {
@@ -2302,7 +2306,11 @@ impl App {
         }
         if was.general.size != now.general.size || was.bar.edge != now.bar.edge || (was.bar.all_screens, &was.bar.screens) != (now.bar.all_screens, &now.bar.screens) {
             let open = self.shown.panel.clone();
+            let snapped = (!self.run.trial).then(taskbar::Snapped::now);
             self.start_over();
+            if let Some(s) = snapped {
+                s.follow();
+            }
             // Stay in the settings while trying things out.
             if let Some(p) = open {
                 self.open(p.what, Some(p.monitor), None);

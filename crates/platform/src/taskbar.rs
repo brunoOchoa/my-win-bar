@@ -10,6 +10,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Shell::*;
@@ -257,6 +258,107 @@ pub fn work_area(monitor: isize) -> Option<(i32, i32, i32, i32)> {
     })
 }
 
+type Area = (i32, i32, i32, i32);
+fn near(a: i32, b: i32) -> bool {
+    (a - b).abs() <= 2
+}
+/// Where a window belongs that was snapped to a corner or a side of `was`, now that the work area is `now`. `None` for one that just
+/// lies there, or covers more than the work area.
+fn snapped(w: Area, was: Area, now: Area) -> Option<Area> {
+    let inside = w.0 >= was.0 - 2 && w.1 >= was.1 - 2 && w.2 <= was.2 + 2 && w.3 <= was.3 + 2;
+    let corner = (near(w.0, was.0) || near(w.2, was.2)) && (near(w.1, was.1) || near(w.3, was.3));
+    if !inside || !corner || was.2 <= was.0 || was.3 <= was.1 {
+        return None;
+    }
+    let along = |v: i32, a: (i32, i32), b: (i32, i32)| b.0 + ((v - a.0) as f64 * (b.1 - b.0) as f64 / (a.1 - a.0) as f64).round() as i32;
+    let (x, y) = (|v| along(v, (was.0, was.2), (now.0, now.2)), |v| along(v, (was.1, was.3), (now.1, now.3)));
+    Some((x(w.0), y(w.1), x(w.2), y(w.3)))
+}
+
+/// Windows snapped to the work areas as they are now. Windows itself moves what a taskbar would cover, but when a taskbar goes, snapped
+/// windows keep the gap where it was. Maximised ones follow by themselves.
+pub struct Snapped {
+    areas: Vec<(isize, Area)>,
+    /// The window, its monitor, and its visible frame at first and as last seen or placed.
+    windows: Vec<(isize, isize, Area, Area)>,
+}
+fn areas() -> Vec<(isize, Area)> {
+    crate::util::monitors().iter().filter_map(|m| Some((m.id, work_area(m.id)?))).collect()
+}
+/// The visible frame, and how far the window reaches beyond it.
+fn frame(h: HWND) -> Option<(Area, Area)> {
+    let (mut o, mut f) = (RECT::default(), RECT::default());
+    unsafe {
+        GetWindowRect(h, &mut o).ok()?;
+        DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut f as *mut _ as _, size_of::<RECT>() as u32).ok()?;
+    }
+    Some(((f.left, f.top, f.right, f.bottom), (o.left - f.left, o.top - f.top, o.right - f.right, o.bottom - f.bottom)))
+}
+impl Snapped {
+    pub fn now() -> Snapped {
+        unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL {
+            unsafe {
+                let out = &mut *(l.0 as *mut Vec<HWND>);
+                let style = GetWindowLongW(h, GWL_STYLE) as u32;
+                if IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() && !IsZoomed(h).as_bool() && style & WS_THICKFRAME.0 != 0 {
+                    out.push(h);
+                }
+            }
+            true.into()
+        }
+        let mut all: Vec<HWND> = vec![];
+        let _ = unsafe { EnumWindows(Some(add), LPARAM(&mut all as *mut _ as isize)) };
+        let areas = areas();
+        let windows = all
+            .into_iter()
+            .filter_map(|h| {
+                let m = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }.0 as isize;
+                let (_, a) = areas.iter().find(|a| a.0 == m)?;
+                let (f, _) = frame(h)?;
+                snapped(f, *a, *a).map(|_| (crate::util::id(h), m, f, f))
+            })
+            .collect();
+        Snapped { areas, windows }
+    }
+    /// Follow the work areas while they change, which takes Explorer a moment.
+    pub fn follow(mut self) {
+        if self.windows.is_empty() {
+            return;
+        }
+        crate::util::thread("snapped", move || {
+            let since = Instant::now();
+            let mut done = self.areas.clone();
+            while since.elapsed() < Duration::from_secs(6) {
+                std::thread::sleep(Duration::from_millis(150));
+                let now = areas();
+                if now != done {
+                    self.fit(&now);
+                    done = now;
+                }
+            }
+        });
+    }
+    fn fit(&mut self, now: &[(isize, Area)]) {
+        for (h, m, first, last) in &mut self.windows {
+            let of = |v: &[(isize, Area)]| v.iter().find(|a| a.0 == *m).map(|a| a.1);
+            let (Some(was), Some(new)) = (of(&self.areas), of(now)) else { continue };
+            let h = crate::util::hwnd(*h);
+            let (Some(to), Some((f, more))) = (snapped(*first, was, new), frame(h)) else { continue };
+            // Explorer may have pushed it, which keeps its size. Another size: somebody else is at work there.
+            let same = near(f.2 - f.0, last.2 - last.0) && near(f.3 - f.1, last.3 - last.1);
+            if !same || unsafe { IsZoomed(h).as_bool() || IsIconic(h).as_bool() } {
+                continue;
+            }
+            *last = to;
+            if f != to {
+                let (x, y) = (to.0 + more.0, to.1 + more.1);
+                let how = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS;
+                let _ = unsafe { SetWindowPos(h, None, x, y, to.2 + more.2 - x, to.3 + more.3 - y, how) };
+            }
+        }
+    }
+}
+
 /// Reserves a strip along the screen edge, so maximised windows do not go under the bar.
 pub struct Strip {
     hwnd: isize,
@@ -295,6 +397,17 @@ impl Drop for Strip {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapped_windows_follow_the_work_area() {
+        let (was, now) = ((0, 38, 2560, 1440), (0, 0, 2560, 1388));
+        assert_eq!(snapped((1280, 38, 2560, 739), was, now), Some((1280, 0, 2560, 694)));
+        assert_eq!(snapped((0, 38, 1280, 1440), was, now), Some((0, 0, 1280, 1388)));
+        assert_eq!(snapped((400, 300, 1000, 700), was, now), None);
+        // One that only hangs from the top, and one that covers the screen.
+        assert_eq!(snapped((400, 38, 1000, 700), was, now), None);
+        assert_eq!(snapped((0, 0, 2560, 1440), was, now), None);
+    }
 
     #[test]
     #[ignore = "shows the real desktop twice, run with Smooth replacing the taskbar"]
