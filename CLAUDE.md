@@ -83,8 +83,10 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
 - As imagens vivas ficam por cima de tudo que pintamos: só as tem quem não está coberto, e enquanto se arrasta o mapa mostra ícones.
 - Levar para outro monitor (`hand_over`): se um dos dois está arrumado, ele é arrumado de novo; senão a janela chega no centro, do mesmo tamanho. Perto
   dos nomes dos monitores, o que se carrega desce para baixo do ponteiro (`Cargo::low`), para não tapar o nome.
-- As janelas vão animadas (`wins::glide`): uma linha de execução por janela, que espera o programa desenhar cada passo. É a exceção à regra de que quem
-  move é o compositor, porque ele não move janelas dos outros. O mapa anda junto (`Desk::slide`, `Tick::Slide`), com ícones no lugar das imagens vivas.
+- As janelas vão animadas sem que os programas se redesenhem a cada passo (assim travava): as de verdade vão direto ao lugar, por baixo de uma janela nossa
+  (`compose/src/stage.rs`, `Play` em `shell/src/desk.rs`) que mostra imagens vivas de tudo; só essas imagens deslizam, e quem as move é o compositor. Até
+  150 ms cada imagem mostra só a parte que já tinha desenho; depois entra a nova por cima. No fim o palco some em 90 ms. O vidro mostra o palco (`Overlay::over`).
+- O mapa do painel não se anima: redesenhá-lo a cada passo era o que mais gastava.
 - Com `SMOOTH_TEST` só se arrumam janelas com `smooth-test` no título. Teste assim, nunca com as janelas de quem está usando o PC.
 - Ferramentas de captura de tela não contam como tela cheia (`fullscreen`), senão a barra sai durante o print.
 

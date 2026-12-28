@@ -9,6 +9,7 @@ pub mod painter;
 pub mod parts;
 pub mod play;
 pub mod reel;
+pub mod stage;
 pub mod thumbs;
 
 pub use behind::{Behind, Below};
@@ -16,4 +17,5 @@ pub use gfx::{Gfx, Layer};
 pub use glass::{Backdrop, Glass, GlassStyle, Shape};
 pub use painter::{Align, Bitmap, Painter, TextStyle};
 pub use reel::Reel;
+pub use stage::{Actor, Stage};
 pub use thumbs::Thumbs;

@@ -17,15 +17,6 @@ pub enum Tiling {
     Stack,
 }
 
-/// A place on the way from `a` to `b`, `t` from 0 to 1: off at once, and a soft landing.
-pub fn between(a: Rect, b: Rect, t: f32) -> Rect {
-    let k = 1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(4);
-    let mid = |a: f32, b: f32| a + (b - a) * k;
-    // By its edges, so that windows side by side stay side by side.
-    let (x, y) = (mid(a.x, b.x), mid(a.y, b.y));
-    rect(x, y, mid(a.right(), b.right()) - x, mid(a.bottom(), b.bottom()) - y)
-}
-
 /// Beside a large one no more than this many lie below each other.
 const PILE: usize = 4;
 
@@ -138,15 +129,6 @@ pub fn within(r: Rect, work: Rect) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn neighbours_stay_together_on_their_way() {
-        let (a, b) = (rect(0.0, 0.0, 100.0, 80.0), rect(0.0, 0.0, 300.0, 80.0));
-        let (c, d) = (rect(100.0, 0.0, 300.0, 80.0), rect(300.0, 0.0, 100.0, 80.0));
-        for t in [0.0, 0.3, 0.7, 1.0] {
-            assert!((between(a, b, t).right() - between(c, d, t).x).abs() < 0.01);
-        }
-        assert_eq!((between(a, b, 0.0), between(a, b, 1.0)), (a, b));
-    }
     const WORK: Rect = Rect { x: -1080.0, y: -760.0, w: 1080.0, h: 1860.0 };
 
     fn all() -> impl Iterator<Item = (Tiling, usize, bool)> {

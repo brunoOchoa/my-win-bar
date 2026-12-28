@@ -2,10 +2,12 @@
 use crate::app::{App, Tick};
 use crate::state::*;
 use crate::views::topic;
+use crate::win;
+use smooth_compose::{Actor, Stage};
 use smooth_core::config::Island;
 use smooth_core::i18n::tr;
-use smooth_core::tile::{between, place, Tiling};
-use smooth_core::Rect;
+use smooth_core::tile::{place, Tiling};
+use smooth_core::{rect, Rect};
 use smooth_platform::util::Monitor;
 use smooth_platform::wins;
 use std::collections::HashMap;
@@ -60,24 +62,34 @@ pub struct Moving {
     pub to: Vec<(isize, Rect, Rect)>,
     pub looks: usize,
 }
-/// What the map shows of windows that are being moved: each from here to there.
-pub struct Slide {
-    pub since: Instant,
-    pub time: Duration,
-    pub ways: Vec<(isize, Rect, Rect)>,
+/// The pictures of windows that travel over the real ones, which are there already.
+pub struct Play {
+    stage: Stage,
+    win: isize,
+    /// Where it is on the desktop.
+    area: Rect,
+    /// Where each really was, and where it is to be.
+    ways: Vec<(isize, Option<Rect>, Rect)>,
+    /// No later than this.
+    ends: Instant,
+    /// The programs have drawn themselves anew.
+    renewed: bool,
+    fading: bool,
 }
-impl Slide {
-    pub fn over(&self) -> bool {
-        self.since.elapsed() >= self.time
-    }
-    pub fn now(&self, h: isize) -> Option<Rect> {
-        let w = self.ways.iter().find(|w| w.0 == h)?;
-        Some(between(w.1, w.2, self.since.elapsed().as_secs_f32() / self.time.as_secs_f32()))
+impl Drop for Play {
+    fn drop(&mut self) {
+        win::destroy(self.win);
     }
 }
+/// How long a program gets to draw itself in its new size. Until then its picture shows only what it had before.
+const REDRAWN: Duration = Duration::from_millis(150);
+/// How long the pictures take to uncover the windows.
+const UNCOVER: Duration = Duration::from_millis(90);
+
 #[derive(Default)]
 pub struct Desk {
-    pub slide: Option<Slide>,
+    /// Windows are changing their size: live pictures of them would be cut off.
+    pub changing: bool,
     pub rooms: Vec<Room>,
     /// The one the panel shows.
     pub room: isize,
@@ -145,8 +157,10 @@ impl App {
         let checks = self.run.hands_off;
         let d = &mut self.st.desk;
         d.rooms = names(&screens).into_iter().zip(&screens).map(|(name, m)| Room { id: m.id, name, area: area(m), work: wins::work_area(m.id).unwrap_or(area(m)), scale: m.scale }).collect();
-        let slides = |h: isize| d.slide.as_ref().and_then(|s| s.ways.iter().find(|w| w.0 == h)).map(|w| w.2);
-        let going = |h: isize| slides(h).or_else(|| d.moving.as_ref().and_then(|m| m.to.iter().find(|w| w.0 == h)).map(|w| w.1));
+        // Those on their way count as being there.
+        let ways = self.play.as_ref().map_or(&[][..], |p| &p.ways);
+        let goes = |h: isize| ways.iter().find(|w| w.0 == h).map(|w| w.2);
+        let going = |h: isize| goes(h).or_else(|| d.moving.as_ref().and_then(|m| m.to.iter().find(|w| w.0 == h)).map(|w| w.1));
         d.stands = self
             .st
             .wins
@@ -165,7 +179,8 @@ impl App {
     }
     /// The same if somebody sees it.
     pub fn survey_shown(&mut self) {
-        if self.panel() == Some(&What::Widget(Island::Windows)) {
+        // Pictures of windows that are just changing their size would be cut off.
+        if self.panel() == Some(&What::Widget(Island::Windows)) && self.play.as_ref().is_none_or(|p| p.renewed) {
             self.survey();
         }
     }
@@ -193,45 +208,105 @@ impl App {
                 fine = false;
             }
         }
-        let time = self.motion.arrange().as_millis() as u64;
         self.travel(ways);
         if sent || !going.is_empty() {
             self.can_go_back(was);
             self.st.desk.moving = Some(Moving { to: going, looks: 0 });
-            self.later(Tick::Desk, time + LOOKS[0]);
+            self.later(Tick::Desk, LOOKS[0]);
         }
         if !fine {
             self.say(tr("This window stays where it is"), tr("It runs as administrator, so Windows does not let others move it."));
         }
-        self.survey();
+        self.dirty |= topic::VIEW;
+        self.survey_shown();
         fine
     }
     /// Off they go, on the screen and on the map.
     fn travel(&mut self, ways: Vec<(isize, wins::End, Rect)>) {
         let time = self.motion.arrange();
-        let map = ways.iter().filter_map(|w| Some((w.0, wins::seen(w.0)?, w.2))).collect();
-        for (h, end, _) in ways {
-            wins::glide(h, end, time);
-        }
-        if !time.is_zero() {
-            self.st.desk.slide = Some(Slide { since: Instant::now(), time, ways: map });
-            self.later(Tick::Slide, 0);
+        // One that is still on its way sets out from where it is seen.
+        let now = |h: isize| self.play.as_ref().and_then(|p| Some(p.stage.now(h)?.offset(p.area.x, p.area.y))).or_else(|| wins::seen(h));
+        let map: Vec<_> = ways.iter().filter_map(|w| Some((w.0, now(w.0)?, w.2))).collect();
+        let play = if time.is_zero() { None } else { self.play(&map, time) };
+        // An earlier one ends here, below the new one.
+        self.play = play;
+        self.show_play();
+        match &mut self.play {
+            Some(p) => {
+                let _ = p.stage.go(time);
+                self.st.desk.changing = true;
+                ways.iter().for_each(|w| w.1.reach(w.0));
+                self.later(Tick::Play, REDRAWN.min(time).as_millis() as u64);
+            }
+            // There is nothing to be seen on its way.
+            None => {
+                ways.iter().for_each(|w| w.1.reach(w.0));
+                self.survey_shown()
+            }
         }
     }
-    /// One step of the map; the last one shows what has become of it.
-    pub fn slid(&mut self) {
-        let shown = self.panel() == Some(&What::Widget(Island::Windows));
-        if self.st.desk.slide.as_ref().is_some_and(|s| !s.over()) {
-            if shown {
-                self.dirty |= topic::VIEW;
-                self.later(Tick::Slide, 12);
-                return;
-            }
-            let left = self.motion.arrange().as_millis() as u64;
-            return self.later(Tick::Slide, left);
+    /// Cover the screens these windows leave and reach with pictures of all that is there.
+    fn play(&self, ways: &[(isize, Rect, Rect)], time: Duration) -> Option<Play> {
+        let meets = |a: &Rect, b: &Rect| a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom();
+        let areas = || self.st.desk.rooms.iter().filter(|r| ways.iter().any(|w| meets(&r.area, &w.1) || meets(&r.area, &w.2)));
+        let edge = |f: fn(&Rect) -> f32, pick: fn(f32, f32) -> f32| areas().map(|r| f(&r.area)).reduce(pick);
+        let (x, y) = (edge(|r| r.x, f32::min)?, edge(|r| r.y, f32::min)?);
+        let all = rect(x, y, edge(Rect::right, f32::max)? - x, edge(Rect::bottom, f32::max)? - y);
+        let ours: Vec<isize> = self.screens.iter().flat_map(|s| [s.show, s.input]).collect();
+        let win = win::stage(x as i32, y as i32, all.w as i32, all.h as i32, &ours).ok()?;
+        let local = |r: Rect| rect(r.x - x, r.y - y, r.w, r.h);
+        let actors: Vec<Actor> = wins::below(win, all)
+            .into_iter()
+            .map(|(h, at, alpha)| {
+                let (from, to) = ways.iter().find(|w| w.0 == h).map_or((at, at), |w| (w.1, w.2));
+                let scale = self.st.desk.rooms.iter().find(|r| r.area.contains(to.cx(), to.cy())).map_or(1.0, |r| r.scale);
+                let framed = wins::framed(h);
+                Actor { source: h, from: local(from), to: local(to), alpha, beyond: wins::beyond(h), radius: if framed { 8.0 * scale } else { 0.0 }, reach: if framed { 38.0 * scale } else { 0.0 } }
+            })
+            .collect();
+        let Some(stage) = Stage::new(&self.gfx, win, &actors).filter(|s| ways.iter().any(|w| s.shows(w.0))) else {
+            win::destroy(win);
+            return None;
+        };
+        let play =
+            Play { stage, win, area: all, ways: ways.iter().map(|w| (w.0, wins::seen(w.0), w.2)).collect(), ends: Instant::now() + time + Duration::from_millis(350), renewed: false, fading: false };
+        win::unveil(win);
+        play.stage.wait();
+        Some(play)
+    }
+    /// Glass shows what is behind it, and that is the pictures now.
+    fn show_play(&mut self) {
+        let over = self.play.as_ref().map(|p| (p.win, p.area));
+        for s in &mut self.screens {
+            s.over = over;
+            s.look_behind();
         }
-        self.st.desk.slide = None;
-        self.survey_shown();
+    }
+    /// The pictures are where they should be. Are the windows there too?
+    pub fn played(&mut self) {
+        let Some(p) = &mut self.play else { return };
+        if p.fading {
+            self.play = None;
+            self.show_play();
+            return self.survey_shown();
+        }
+        // By now the programs have drawn themselves in their new size, or nearly all of them.
+        p.stage.renew(UNCOVER);
+        let first = !std::mem::replace(&mut p.renewed, true);
+        let late = p.ways.iter().any(|(h, was, to)| wins::seen(*h) == *was && *was != Some(*to));
+        let left = p.stage.left();
+        if Instant::now() < p.ends && (late || !left.is_zero()) {
+            let ms = left.as_millis().max(25) as u64;
+            self.later(Tick::Play, ms);
+        } else {
+            p.fading = true;
+            p.stage.fade(UNCOVER);
+            self.later(Tick::Play, UNCOVER.as_millis() as u64 + 20);
+        }
+        if first {
+            self.st.desk.changing = false;
+            self.survey_shown();
+        }
     }
     pub fn can_go_back(&mut self, was: Vec<wins::Was>) {
         let back = &mut self.st.desk.back;
@@ -243,6 +318,14 @@ impl App {
         let Some(mut m) = self.st.desk.moving.take() else { return };
         for (h, at, work) in &m.to {
             wins::settle(*h, *at, *work);
+        }
+        // Some do not become as small as they should: then their picture has to go where they are.
+        if let Some(p) = self.play.as_mut().filter(|p| !p.fading) {
+            for (h, was, _) in &p.ways {
+                if let Some(q) = wins::seen(*h).filter(|q| Some(*q) != *was) {
+                    p.stage.aim(*h, rect(q.x - p.area.x, q.y - p.area.y, q.w, q.h));
+                }
+            }
         }
         m.looks += 1;
         if let Some(ms) = LOOKS.get(m.looks) {

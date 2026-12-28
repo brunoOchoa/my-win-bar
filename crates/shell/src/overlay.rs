@@ -170,6 +170,8 @@ pub struct Overlay {
     thumbs_for: Vec<(isize, Rect)>,
     /// The windows of Alt+Tab. It draws where `thumbs` would, so there is only one of them at a time.
     reel: Option<Reel>,
+    /// The window with the pictures of those that travel, and where it is. The glass has to show it.
+    pub over: Option<(isize, Rect)>,
     strip: Option<Strip>,
     strip_at: Option<Instant>,
     pub bar: Vec<(Island, Surface)>,
@@ -247,6 +249,7 @@ impl Overlay {
             thumbs_at: None,
             thumbs_for: vec![],
             reel: None,
+            over: None,
             strip: None,
             strip_at: None,
             bar: vec![],
@@ -546,7 +549,7 @@ impl Overlay {
             let r = r.offset(-x, -y);
             glass.iter().any(|g| r.x < g.right() && r.right() > g.x && r.y < g.bottom() && r.bottom() > g.y)
         };
-        let list = smooth_platform::wins::below(self.show, screen).into_iter().filter(|w| under(&w.1));
+        let list = smooth_platform::wins::below(self.show, screen).into_iter().chain(self.over.map(|(h, at)| (h, at, 1.0))).filter(|w| under(&w.1));
         let list: Vec<Below> = list.map(|(hwnd, r, alpha)| Below { hwnd, at: ((r.x - x) as i32, (r.y - y) as i32), size: (r.w as i32, r.h as i32), alpha }).collect();
         b.set(&list);
     }

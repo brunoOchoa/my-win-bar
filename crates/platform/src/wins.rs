@@ -6,8 +6,7 @@ use smooth_core::layout::land;
 use smooth_core::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -462,14 +461,7 @@ pub enum End {
     Back(Was),
 }
 impl End {
-    fn seen(&self) -> Rect {
-        match self {
-            End::Put(r) => *r,
-            End::Land(l) => l.seen,
-            End::Back(w) => w.seen,
-        }
-    }
-    fn reach(&self, h: isize) {
+    pub fn reach(&self, h: isize) {
         match self {
             End::Put(r) => {
                 put(h, *r);
@@ -481,56 +473,25 @@ impl End {
         }
     }
 }
+/// How far a maximised window reaches beyond the left and the top of the screen.
+pub fn beyond(h: isize) -> (f32, f32) {
+    let mut r = RECT::default();
+    unsafe {
+        if !IsZoomed(hwnd(h)).as_bool() || GetWindowRect(hwnd(h), &mut r).is_err() {
+            return (0.0, 0.0);
+        }
+    }
+    seen(h).map_or((0.0, 0.0), |q| ((q.x - r.left as f32).max(0.0), (q.y - r.top as f32).max(0.0)))
+}
+/// Does it have the round corners and the shadow of an ordinary window?
+pub fn framed(h: isize) -> bool {
+    let style = unsafe { WINDOW_STYLE(GetWindowLongW(hwnd(h), GWL_STYLE) as u32) };
+    style.contains(WS_THICKFRAME) && !unsafe { IsZoomed(hwnd(h)) }.as_bool()
+}
 /// Whether Windows lets us move it.
 pub fn obeys(h: isize) -> bool {
     unsafe { SetWindowPos(hwnd(h), None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS).is_ok() }
 }
-/// Which way of each window counts: the last one.
-static WAYS: Mutex<Vec<(isize, u32)>> = Mutex::new(Vec::new());
-/// Bring a window to its place within `time`, seen on its way. The compositor cannot do that with windows of others, so a
-/// thread of its own moves each: it waits until the program has drawn one step before it asks for the next, so a slow
-/// program makes fewer steps and holds up nobody else.
-pub fn glide(h: isize, end: End, time: Duration) {
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    let me = NEXT.fetch_add(1, Relaxed);
-    {
-        let mut ways = WAYS.lock().unwrap();
-        ways.retain(|w| w.0 != h);
-        ways.push((h, me));
-    }
-    let Some(from) = seen(h).filter(|_| !time.is_zero() && !unsafe { IsHungAppWindow(hwnd(h)).as_bool() }) else { return end.reach(h) };
-    std::thread::spawn(move || {
-        let w = hwnd(h);
-        let counts = || WAYS.lock().unwrap().contains(&(h, me));
-        unsafe {
-            if IsZoomed(w).as_bool() {
-                let r = RECT { left: from.x as i32, top: from.y as i32, right: from.right() as i32, bottom: from.bottom() as i32 };
-                let p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, showCmd: SW_SHOWNOACTIVATE.0 as u32, rcNormalPosition: r, ..Default::default() };
-                let _ = SetWindowPlacement(w, &p);
-            }
-            let [l, t, r, b] = edges(h);
-            let (since, to) = (Instant::now(), end.seen());
-            loop {
-                let k = since.elapsed().as_secs_f32() / time.as_secs_f32();
-                if k >= 1.0 || !counts() || !IsWindow(Some(w)).as_bool() || IsIconic(w).as_bool() {
-                    break;
-                }
-                let q = smooth_core::tile::between(from, to, k);
-                let (x, y) = ((q.x - l).round(), (q.y - t).round());
-                let (right, bottom) = ((q.right() + r).round(), (q.bottom() + b).round());
-                if SetWindowPos(w, None, x as i32, y as i32, (right - x) as i32, (bottom - y) as i32, SWP_NOZORDER | SWP_NOACTIVATE).is_err() {
-                    break;
-                }
-                let _ = DwmFlush();
-            }
-            if counts() && !IsIconic(w).as_bool() {
-                end.reach(h);
-            }
-        }
-        WAYS.lock().unwrap().retain(|w| *w != (h, me));
-    });
-}
-
 /// Above the others, but the keyboard stays where it is.
 pub fn raise(h: isize) {
     for above in [HWND_TOPMOST, HWND_NOTOPMOST] {

@@ -153,8 +153,7 @@ fn shared(a: Rect, b: Rect) -> Option<Rect> {
 fn cells(st: &State, room: &Room, at: Rect) -> Vec<(isize, Rect)> {
     let k = at.w / room.area.w;
     let of = |r: Rect| rect(at.x + (r.x - room.area.x) * k, at.y + (r.y - room.area.y) * k, r.w * k, r.h * k);
-    let now = |s: &crate::desk::Stand| st.desk.slide.as_ref().and_then(|w| w.now(s.hwnd)).unwrap_or(s.at);
-    st.desk.stands.iter().filter(|s| s.room == room.id).filter_map(|s| Some((s.hwnd, shared(of(now(s)), at)?.inset(1.5, 1.5)))).filter(|c| c.1.w > 6.0 && c.1.h > 6.0).collect()
+    st.desk.stands.iter().filter(|s| s.room == room.id).filter_map(|s| Some((s.hwnd, shared(of(s.at), at)?.inset(1.5, 1.5)))).filter(|c| c.1.w > 6.0 && c.1.h > 6.0).collect()
 }
 fn map(ui: &mut Ui, at: Rect, room: &Room) {
     let (st, c) = (ui.st, ui.c);
@@ -179,10 +178,10 @@ fn map(ui: &mut Ui, at: Rect, room: &Room) {
             line.cut_left(6.0);
             ui.text(&st.app_name(&app), line, 11.0, 600, if moves { c.text } else { c.dim });
             let view = rect(r.x + 4.0, r.y + 4.0, r.w - 8.0, r.h - LABEL - 5.0);
-            if st.desk.swap.is_none() && st.desk.slide.is_none() {
+            if st.desk.swap.is_none() && !st.desk.changing {
                 ui.out.thumbs.push((*h, view));
             } else {
-                // A live picture would lie above the window on the pointer, and it blinks when its size changes.
+                // A live picture would lie above the window on the pointer, and be cut off while its window changes.
                 let s = (view.h * 0.6).min(32.0);
                 ui.picture(&IconRef::App(app.clone()), view.center(s, s));
             }

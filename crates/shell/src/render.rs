@@ -252,7 +252,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Windows(id.into())
         }
         "carried" => What::Carried(61),
-        "desk" | "desk-slide" | "desk-messy" | "desk-upright" | "desk-swap" => {
+        "desk" | "desk-messy" | "desk-upright" | "desk-swap" => {
             use crate::desk::{Room, Stand, Tiled};
             let area = [rect(0.0, 0.0, 2560.0, 1440.0), rect(5.0, -1440.0, 2560.0, 1440.0), rect(-1080.0, -760.0, 1080.0, 1920.0)];
             st.desk.rooms =
@@ -269,10 +269,6 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 st.desk.back.push(vec![]);
             }
             st.desk.stands = all.iter().zip(at).map(|(h, at)| Stand { hwnd: *h, room: st.desk.room, at, moves: true }).collect();
-            if name == "desk-slide" {
-                let ways = st.desk.stands.iter().rev().zip(&st.desk.stands).map(|(a, b)| (b.hwnd, a.at, b.at)).collect();
-                st.desk.slide = Some(crate::desk::Slide { since: std::time::Instant::now() - std::time::Duration::from_secs(20), time: std::time::Duration::from_secs(100), ways });
-            }
             if name == "desk-swap" {
                 st.desk.swap = Some((all[0], Some(all[2])));
                 st.desk.into = Some(2);

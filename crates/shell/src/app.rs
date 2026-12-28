@@ -48,8 +48,8 @@ pub enum Tick {
     Windows,
     /// Have the windows that were sent somewhere arrived?
     Desk,
-    /// The map shows windows on their way.
-    Slide,
+    /// Have the pictures of the windows arrived?
+    Play,
     /// Is anything covering a screen?
     Look,
     Cover,
@@ -175,6 +175,8 @@ pub struct App {
     pub unsaved: Unsaved,
     lister: wins::Lister,
     walls: HashMap<isize, Rc<Bitmap>>,
+    /// Windows on their way to other places.
+    pub play: Option<crate::desk::Play>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
     /// When T3 Code last wrote something.
@@ -304,6 +306,7 @@ impl App {
             shown: Shown::default(),
             dirty: topic::ALL,
             timers: vec![],
+            play: None,
             unsaved: Unsaved::default(),
             lister: wins::Lister::default(),
             walls: HashMap::new(),
@@ -544,7 +547,7 @@ impl App {
         // When does what the pill shows run out?
         let now = Instant::now();
         let ends = [
-            Some(self.st.stack.until).filter(|_| !self.st.stack.cards.is_empty()),
+            (!self.st.stack.cards.is_empty()).then_some(self.st.stack.until),
             self.st.volume_until,
             self.st.toast.as_ref().map(|t| t.until),
             self.st.code.as_ref().map(|c| c.until),
@@ -635,7 +638,7 @@ impl App {
                 self.look_around();
                 self.look_behind();
             }
-            Tick::Slide => self.slid(),
+            Tick::Play => self.played(),
             Tick::Desk => {
                 self.arrive();
                 self.survey_shown();

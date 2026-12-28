@@ -349,6 +349,30 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
         Ok((id(show), id(input)))
     }
 }
+/// A window over a part of the desktop that lets every click through, right below `ours` and above all others. Not shown yet.
+pub fn stage(x: i32, y: i32, w: i32, h: i32, ours: &[isize]) -> Result<isize> {
+    unsafe {
+        let hi = GetModuleHandleW(None)?;
+        let how = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+        let s = CreateWindowExW(how, CLASS, w!(""), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None)?;
+        let _ = SetLayeredWindowAttributes(s, COLORREF(0), 255, LWA_ALPHA);
+        let _ = SetPropW(s, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
+        // The lowest of ours, looking down from the top.
+        let (mut next, mut last) = (GetWindow(s, GW_HWNDFIRST), None);
+        for _ in 0..5000 {
+            let Ok(q) = next else { break };
+            if ours.contains(&id(q)) {
+                last = Some(q);
+            }
+            next = GetWindow(q, GW_HWNDNEXT);
+        }
+        let _ = SetWindowPos(s, last.or(Some(HWND_TOPMOST)), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        Ok(id(s))
+    }
+}
+pub fn unveil(h: isize) {
+    let _ = unsafe { ShowWindow(hwnd(h), SW_SHOWNOACTIVATE) };
+}
 /// Move and resize a window without activating or redrawing it.
 pub fn place(h: isize, x: i32, y: i32, w: i32, h_px: i32) {
     unsafe {
