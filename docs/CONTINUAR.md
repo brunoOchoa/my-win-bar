@@ -33,7 +33,8 @@ A barra fica embaixo, com espaço reservado, e só no monitor principal. Os outr
   da resposta (`forward_later` em `tray.rs`). E a do Windows voltava em auto-ocultar, porque o pedido caía na nossa janela que ainda fechava
   (`restore` em `taskbar.rs`: só apaga a anotação quando o Explorer aceita).
 - [ ] Usar por alguns dias e corrigir o que incomodar.
-- [ ] Abrir junto com o Windows.
+- [x] Abrir junto com o Windows: chave `Run` do usuário, valor `Smooth`, com `--home` apontando para `target\dados` (`start_line` em `install.rs`).
+  Falta ver em uma entrada de verdade no Windows. Usa `target\fast\smooth.exe`: um `cargo clean` apaga o programa e os dados.
 
 ## Depois
 1. ~~Visual Fumê: cores, tamanhos menores, bordas mais redondas.~~ Feito. As cores estão em `Palette::new` (`crates/shapes/src/color.rs`), os cantos em

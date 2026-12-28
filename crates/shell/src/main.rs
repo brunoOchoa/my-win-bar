@@ -34,18 +34,21 @@ const HELP: &str = "smooth [option]
   --restore     bring the Windows taskbar back
   --install     copy to your programs, with a shortcut
   --uninstall   remove that copy
-  --version";
+  --version
+  --home <folder>   first of all: keep the data there";
 
 /// How long to wait for Explorer where there is nothing else to do.
 const PATIENCE: Duration = Duration::from_secs(2);
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
     // Claude Code starts us without the variable that says which copy it is about.
-    if let Some(i) = args.iter().position(|a| a == "--home").filter(|_| args[0].starts_with("--claude-")) {
+    // So does Windows after signing in.
+    if let Some(i) = args.iter().position(|a| a == "--home").filter(|i| *i == 0 || args[0].starts_with("--claude-")) {
         if let Some(home) = args.get(i + 1) {
             std::env::set_var("SMOOTH_HOME", home);
         }
+        args.drain(i..args.len().min(i + 2));
     }
     let arg = |i: usize| args.get(i).map_or("", |s| s.as_str());
     let first = arg(0);
