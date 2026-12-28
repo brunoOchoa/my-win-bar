@@ -359,7 +359,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Sessions, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
@@ -695,10 +695,7 @@ impl App {
                 }
             }
             Tick::Sessions => {
-                if self.panel() == Some(&What::Widget(Island::Ai)) {
-                    jobs::look_for_sessions(&self.link, &self.heard);
-                    self.after(Tick::Sessions, 2000);
-                }
+                jobs::look_for_sessions(&self.link, &self.heard);
             }
             Tick::Limits => {
                 jobs::limits(&self.link, &self.st.cfg.ai);
@@ -1145,6 +1142,11 @@ impl App {
                 if now != st.sessions {
                     st.sessions = now;
                     self.dirty |= topic::LIMITS;
+                }
+                // Its hooks tell when one begins to wait, but not when it has been allowed to go on.
+                let waits = st.claude_waits().next().is_some() && st.cfg.bar.order.contains(&Island::Ai);
+                if waits || self.panel() == Some(&What::Widget(Island::Ai)) {
+                    self.after(Tick::Sessions, 2000);
                 }
             }
             Msg::Limits(accounts, found) => {

@@ -465,7 +465,7 @@ pub struct State {
     pub stash: Stash,
     pub screen: ScreenTime,
     pub accounts: Vec<Plan>,
-    /// The open sessions of Claude Code, as long as somebody looks at them.
+    /// The open sessions of Claude Code. Up to date while somebody looks at them or one of them waits.
     pub sessions: Vec<smooth_core::claude::Session>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
@@ -710,6 +710,10 @@ impl State {
     /// T3 Code, if it is installed.
     pub fn t3(&self) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.name.starts_with("T3 Code"))
+    }
+    /// The sessions of Claude Code that wait for the user, if they are to be told about.
+    pub fn claude_waits(&self) -> impl Iterator<Item = &smooth_core::claude::Session> {
+        self.sessions.iter().filter(|s| s.phase.waits() && self.cfg.alerts.claude != Agents::Off)
     }
     /// The agents that wait for the user, or else those at work, if that is of interest.
     pub fn busy_agents(&self) -> Vec<&Agent> {

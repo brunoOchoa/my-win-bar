@@ -41,7 +41,8 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
 - No modo de teste (`--try`), o Alt+Tab também é nosso; as outras teclas continuam do Windows.
 - Avisos do Claude Code: ele chama `smooth.exe --claude-hook --home <pasta>` (hooks em `~/.claude/settings.json`), que deixa um arquivo em
   `claude-news` e chama a barra com `Call::News`. O hook nunca responde nada, então não muda o que a sessão decide.
-- Sessões abertas: lidas de `~/.claude/sessions/*.json`, a cada 2 s e só com o painel de IA aberto. O clique usa `claude://code/continue?session=local_…`,
+- Sessões abertas: lidas de `~/.claude/sessions/*.json`, a cada 2 s e só com o painel de IA aberto
+  ou enquanto uma espera o usuário (`claude_waits`): aí a parte de IA da barra fica da cor de aviso. O clique usa `claude://code/continue?session=local_…`,
   endereço do aplicativo Claude que não está na documentação: pode mudar.
 - Temas: Fumê (`Dark`), Preto (`Black`), Claro (`Light`) e como o Windows (`Auto`).
 
