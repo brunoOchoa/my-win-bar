@@ -517,7 +517,8 @@ fn claude_kept() -> Option<Plan> {
     usage::claude_kept(&std::fs::read_to_string(crate::install::claude_memory()).ok()?)
 }
 /// Have Claude Code find out how much of the plan is used, if what it knows is old and somebody works with it. That is a command
-/// of its own: no message is sent, so it uses up nothing.
+/// of its own: no message is sent, so it uses up nothing. But it is a program of 300 MB, which the virus scanner reads every time,
+/// so it is asked rarely, and not at all while the Claude app writes the numbers down itself.
 fn claude_asks(watched: bool) -> bool {
     /// When to try again; none if it is not to be tried any more.
     static NEXT: Mutex<Option<Option<Instant>>> = Mutex::new(None);
@@ -526,8 +527,10 @@ fn claude_asks(watched: bool) -> bool {
     if next.is_some_and(|n| n.is_none_or(|t| t > now)) {
         return false;
     }
-    let age = || claude_kept().map_or(i64::MAX, |p| os::util::now() - p.seen);
-    if age() < if watched { 55 } else { 290 } {
+    let old = |p: Option<Plan>| p.map_or(i64::MAX, |p| os::util::now() - p.seen);
+    let age = || old(claude_kept());
+    let known = age().min(old(claude_app_file().and_then(claude_app)));
+    if known < if watched { 290 } else { 1790 } {
         return false;
     }
     let busy = || sessions(&Heard::default()).iter().any(|s| s.phase == smooth_core::agents::Phase::Working || os::util::now() - s.since < 600);
@@ -536,11 +539,11 @@ fn claude_asks(watched: bool) -> bool {
     }
     let done = crate::install::claude_usage();
     *next = Some(match done {
-        Some(true) if age() < 120 => Some(now + Duration::from_secs(50)),
+        Some(true) if age() < 120 => Some(now + Duration::from_secs(290)),
         // An old one took it for a message.
         Some(false) => None,
         // Not every account has such limits.
-        _ => Some(now + Duration::from_secs(600)),
+        _ => Some(now + Duration::from_secs(1800)),
     });
     done == Some(true)
 }

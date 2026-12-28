@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::NetworkManagement::IpHelper::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Diagnostics::ToolHelp::*;
@@ -11,7 +12,7 @@ use windows::Win32::System::ProcessStatus::*;
 use windows::Win32::System::SystemInformation::*;
 use windows::Win32::System::Threading::*;
 use windows::Win32::System::IO::DeviceIoControl;
-use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsIconic, IsWindowVisible};
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Disk {
@@ -168,27 +169,95 @@ fn available() -> u64 {
     let _ = unsafe { GlobalMemoryStatusEx(&mut m) };
     m.ullAvailPhys
 }
-/// Have the programs hand back the memory they hold but do not use right now, and say how much more there is after. They get back what
-/// they need when they need it. The one in front is left alone, so that it does not stutter; so are those of other users and of Windows.
-pub fn free_up() -> u64 {
-    let before = available();
+/// A program that is running, as far as freeing memory goes.
+#[derive(Clone, Debug, Default)]
+struct Runs {
+    pid: u32,
+    parent: u32,
+    exe: String,
+    /// When it was started and how long it has computed, in units of 100 ns.
+    times: (u64, u64),
+    memory: u64,
+}
+fn running() -> Vec<Runs> {
+    let mut all = vec![];
     unsafe {
-        let mut front = 0;
-        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut front));
-        let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return 0 };
+        let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return all };
         let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
         let mut more = Process32FirstW(s, &mut e).is_ok();
         while more {
-            let pid = e.th32ProcessID;
-            if pid > 4 && pid != front {
-                if let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA, false, pid) {
-                    let _ = EmptyWorkingSet(p);
-                    let _ = CloseHandle(p);
-                }
+            let mut r = Runs { pid: e.th32ProcessID, parent: e.th32ParentProcessID, exe: crate::util::text(&e.szExeFile).to_lowercase(), ..Default::default() };
+            if let Some(p) = (r.pid > 4).then(|| OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, r.pid).ok()).flatten() {
+                let mut c = PROCESS_MEMORY_COUNTERS::default();
+                let _ = GetProcessMemoryInfo(p, &mut c, size_of::<PROCESS_MEMORY_COUNTERS>() as u32);
+                let (mut a, mut b, mut k, mut u) = Default::default();
+                let _ = GetProcessTimes(p, &mut a, &mut b, &mut k, &mut u);
+                let _ = CloseHandle(p);
+                (r.times, r.memory) = ((ft(a), ft(k) + ft(u)), c.WorkingSetSize as u64);
             }
+            all.push(r);
             more = Process32NextW(s, &mut e).is_ok();
         }
         let _ = CloseHandle(s);
+    }
+    all
+}
+/// The programs with a window on the screen, and we ourselves.
+fn in_use() -> Vec<u32> {
+    unsafe extern "system" fn each(h: HWND, to: LPARAM) -> BOOL {
+        unsafe {
+            let mut cloaked = 0u32;
+            let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as _, 4);
+            if IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() && cloaked == 0 {
+                let mut pid = 0;
+                GetWindowThreadProcessId(h, Some(&mut pid));
+                (*(to.0 as *mut Vec<u32>)).push(pid);
+            }
+        }
+        true.into()
+    }
+    let mut v = vec![std::process::id()];
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&mut v as *mut _ as isize));
+    }
+    v
+}
+/// Those that can do without their memory for now: big, asleep between the two looks, and no part of a program that is in use.
+fn sleepers(before: &[Runs], after: &[Runs], used: &[u32]) -> Vec<u32> {
+    const BIG: u64 = 100 << 20;
+    /// 20 ms of computing.
+    const ASLEEP: u64 = 200_000;
+    let find = |pid: u32| after.iter().find(|r| r.pid == pid);
+    let names: Vec<&str> = used.iter().filter_map(|p| find(*p)).map(|r| r.exe.as_str()).collect();
+    // A page is drawn by a process without a window, started by the one that has it.
+    let part = |r: &Runs| {
+        let mut at = Some(r);
+        for _ in 0..8 {
+            let Some(a) = at else { return false };
+            if used.contains(&a.pid) || names.contains(&a.exe.as_str()) {
+                return true;
+            }
+            // The number of a parent that is gone may have been given to a younger program.
+            at = find(a.parent).filter(|p| p.pid != a.pid && p.times.0 <= a.times.0);
+        }
+        false
+    };
+    let asleep = |r: &Runs| before.iter().any(|b| b.pid == r.pid && b.times.0 == r.times.0 && r.times.1.saturating_sub(b.times.1) < ASLEEP);
+    after.iter().filter(|r| r.pid > 4 && r.memory >= BIG && asleep(r) && !part(r)).map(|r| r.pid).collect()
+}
+/// Have big programs that do nothing hand back the memory they hold, and say how much more there is after. To take it from all of them
+/// looks better, but then everything stutters when it is used again, because it has to come back from the disk.
+pub fn free_up() -> u64 {
+    let was = running();
+    std::thread::sleep(Duration::from_secs(3));
+    let before = available();
+    for pid in sleepers(&was, &running(), &in_use()) {
+        unsafe {
+            if let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA, false, pid) {
+                let _ = EmptyWorkingSet(p);
+                let _ = CloseHandle(p);
+            }
+        }
     }
     // What was changed counts as free only once Windows has put it away.
     std::thread::sleep(Duration::from_millis(1500));
@@ -273,6 +342,39 @@ mod tests {
     #[ignore]
     fn memory_can_be_freed() {
         println!("{} MB before, {} MB more", available() >> 20, free_up() >> 20);
+    }
+    /// By hand, to see whom it would take memory from; it takes none.
+    #[test]
+    #[ignore]
+    fn who_sleeps() {
+        let was = running();
+        std::thread::sleep(Duration::from_secs(3));
+        let now = running();
+        let (all, some) = (now.iter().filter(|r| r.memory > 0).count(), sleepers(&was, &now, &in_use()));
+        println!("{} of {all}", some.len());
+        for r in now.iter().filter(|r| some.contains(&r.pid)) {
+            println!("{} {} {} MB", r.pid, r.exe, r.memory >> 20);
+        }
+    }
+    #[test]
+    fn only_big_programs_that_sleep_give_memory_back() {
+        let run = |pid, parent, exe: &str, mb: u64, cpu| Runs { pid, parent, exe: exe.into(), times: (pid as u64, cpu), memory: mb << 20 };
+        let was = [
+            run(10, 1, "chat.exe", 300, 0),
+            run(11, 10, "page.exe", 500, 0),
+            run(12, 1, "chat.exe", 400, 0),
+            run(20, 1, "game.exe", 900, 0),
+            run(30, 1, "tool.exe", 20, 0),
+            run(40, 1, "music.exe", 200, 0),
+        ];
+        let mut now = was.to_vec();
+        now[5].times.1 = 5_000_000;
+        // Whatever belongs to the window on the screen is left alone, and so are the small and the busy ones.
+        assert_eq!(sleepers(&was, &now, &[10]), [20]);
+        assert_eq!(sleepers(&was, &now, &[]), [10, 11, 12, 20]);
+        // One that was not there before is just starting.
+        now.push(run(50, 1, "new.exe", 800, 0));
+        assert_eq!(sleepers(&was, &now, &[10, 20]), [0u32; 0]);
     }
     #[test]
     fn activity_is_the_time_not_idle() {

@@ -220,8 +220,9 @@ The parser accepts any bytes without panicking.
 ## Limits and faces
 
 Plan limits are read. Only those of Claude are also asked for, because nothing writes them down often enough: `claude -p "/usage"` sends no
-message, takes about two seconds and leaves the numbers in `~/.claude.json`. It runs at most once a minute while the panel is open, and every
-five minutes while a session is at work; otherwise never (`claude_asks` in `jobs.rs`). `core/usage.rs` turns each source into the same accounts: the files T3 Code refreshes in
+message, takes about two seconds and leaves the numbers in `~/.claude.json`. It is also 300 MB that a virus scanner may read
+every time, so it runs at most every five minutes while the panel is open and every half hour while a session is at work, and not at all while
+the Claude app has written down newer numbers (`claude_asks` in `jobs.rs`). `core/usage.rs` turns each source into the same accounts: the files T3 Code refreshes in
 `~/.t3/caches` (only the limits; the rest of those files is left alone), the sessions Codex writes down, what Claude Code hands to its status
 line, the history the Claude app keeps of its percentages (without when they start over; that is taken from another reading if one knows), and files or addresses in a format of our own. The same account from two sources is one account, with the newer numbers. An
 account T3 Code has not refreshed for a day longer than the others is a leftover and is not shown. Numbers, bars and rings say what is used, unless the settings ask for what is left.

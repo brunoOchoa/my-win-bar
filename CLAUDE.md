@@ -53,7 +53,10 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
 - Contexto da sessão: os tokens da última resposta, lidos do fim da conversa; o tamanho da janela vem dos hooks e fica em `claude-models.json`.
   A porcentagem conta até onde o Claude resume a conversa sozinho (400 mil nos modelos de 1 milhão), como no aplicativo (`claude::room`).
 - Limites do Claude: a barra roda `claude -p "/usage"`, que não gasta tokens, e lê `~/.claude.json` (`claude_asks` em `jobs.rs`). No Git Bash,
-  esse teste à mão precisa de `MSYS_NO_PATHCONV=1`, senão vira uma mensagem de verdade.
+  esse teste à mão precisa de `MSYS_NO_PATHCONV=1`, senão vira uma mensagem de verdade. O programa tem 300 MB e o antivírus lê tudo a cada vez:
+  no máximo a cada 5 min com o painel aberto e a cada 30 min sem ele, e nunca se o aplicativo Claude já anotou números novos.
+- Liberar memória (`free_up` em `platform/src/stats.rs`) só mexe em programas grandes, parados e sem janela na tela. Tirar de todos dá um número
+  mais bonito, mas o PC engasga depois, ao trazer tudo de volta do disco.
 - Sessões abertas: lidas de `~/.claude/sessions/*.json`, a cada 2 s e só com o painel de IA aberto
   ou enquanto uma espera o usuário (`claude_waits`): aí a parte de IA da barra fica da cor de aviso. O clique usa `claude://code/continue?session=local_…`,
   endereço do aplicativo Claude que não está na documentação: pode mudar.
