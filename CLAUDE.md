@@ -19,7 +19,7 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
 ## As animações de referência
 1. Todo painel nasce como gota da sua parte da barra e volta para ela. **Feito no Windows.**
 2. A busca solta filtros: Tudo, Apps, Arquivos, Ajustes. Clique ou Tab. **Feito no Windows.**
-3. A pilha de avisos se abre com um clique; arrastar para o lado dispensa.
+3. A pilha de avisos se abre com um clique; arrastar para o lado dispensa. **Feito no Windows.**
 4. Os ajustes rápidos crescem a partir do ícone.
 5. Uma faixa diagonal de luz troca o tema claro e escuro.
 6. A capa da música sai da barra e vira o tocador.
@@ -33,6 +33,17 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
 - `crates/shell/src/overlay.rs`, em `refresh`: escolhe a parte da barra de onde o painel sai (`born`).
 - Os tempos vêm de `Motion::drip`. No estilo calmo, a gota não aparece.
 - Painéis flutuantes (`floating_panels`) são o padrão aqui; no Smooth, não.
+
+## Alt+Tab e temas
+- O Alt+Tab é um carrossel sem fundo. A conta dos lugares está em `views/switcher.rs`; quem move as janelas ao vivo é `crates/compose/src/reel.rs`,
+  com curvas entregues ao DirectComposition. Só cabe um alvo por cima da janela: enquanto o carrossel existe, `Thumbs` não desenha.
+- Teclas simuladas não abrem o nosso Alt+Tab (o gancho as ignora de propósito); para ver na tela, use o teclado.
+- No modo de teste (`--try`), o Alt+Tab também é nosso; as outras teclas continuam do Windows.
+- Avisos do Claude Code: ele chama `smooth.exe --claude-hook --home <pasta>` (hooks em `~/.claude/settings.json`), que deixa um arquivo em
+  `claude-news` e chama a barra com `Call::News`. O hook nunca responde nada, então não muda o que a sessão decide.
+- Sessões abertas: lidas de `~/.claude/sessions/*.json`, a cada 2 s e só com o painel de IA aberto. O clique usa `claude://code/continue?session=local_…`,
+  endereço do aplicativo Claude que não está na documentação: pode mudar.
+- Temas: Fumê (`Dark`), Preto (`Black`), Claro (`Light`) e como o Windows (`Auto`).
 
 ## Regras
 - A barra do Windows sempre tem de voltar. Durante o trabalho, use `--try` (é o que `testar.cmd` faz).

@@ -5,8 +5,8 @@ use crate::ui::*;
 use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
-use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::color::{rgb, Color, Palette, Skin};
+use smooth_core::config::{Agents, Config, Island, Theme};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`
+/// `what out.png [light|black] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -39,18 +39,25 @@ pub fn run(args: &[String]) -> Result<()> {
         let gfx = Gfx::new()?;
         gfx.shared.set_locale(smooth_core::i18n::tag());
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
-        let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        let skin = if has("light") {
+            Skin::Light
+        } else if has("black") {
+            Skin::Black
+        } else {
+            Skin::Smoke
+        };
+        let mut st = demo(skin, val("wall"), val("accent").and_then(Color::parse));
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
-            let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && smooth_core::i18n::find(a).is_none() && !a.contains('=')).collect();
+            let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && *a != "black" && smooth_core::i18n::find(a).is_none() && !a.contains('=')).collect();
             // Sharp enough to be seen from up close.
             crate::icons::SIZE.store(256, std::sync::atomic::Ordering::Relaxed);
             let picture = |f: &str| val(f).and_then(|p| os::image::load(p, 512).ok()).map(|p| Bitmap::new(p.w, p.h, p.bgra));
             let mut icons = std::collections::HashMap::from([("Notes".to_string(), picture("icon"))]);
             icons.insert(format!("{}{}", crate::icons::FACE, val("face").unwrap_or("")), picture("face"));
             let staged = || {
-                let mut st = demo(!has("light"), None, val("accent").and_then(Color::parse));
+                let mut st = demo(skin, None, val("accent").and_then(Color::parse));
                 st.notes[0].face = val("face").map(|f| smooth_core::toast::Face { path: f.into(), round: true });
                 if let Some(p) = val("cover").and_then(|p| os::image::load(p, 640).ok()) {
                     let tint = smooth_core::color::accent(&p.rgba());
@@ -497,8 +504,14 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
 }
 
 /// A made-up day, so that every view has something to show.
-fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
+fn demo(skin: Skin, wall: Option<&str>, accent: Option<Color>) -> State {
+    let dark = skin != Skin::Light;
     let mut cfg = Config::default();
+    cfg.look.theme = match skin {
+        Skin::Smoke => Theme::Dark,
+        Skin::Black => Theme::Black,
+        Skin::Light => Theme::Light,
+    };
     cfg.general.name = "Ada".into();
     cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk, Island::ShowDesktop];
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
@@ -529,7 +542,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         }
         st.wallpaper = Some(Bitmap::new(p.w, p.h, p.bgra));
     }
-    st.pal = Palette::new(dark, st.accent, st.cfg.look.tint);
+    st.pal = Palette::new(skin, st.accent, st.cfg.look.tint);
     let app = |id: &str, name: &str, t: &str| os::apps::App { id: id.into(), name: name.into(), target: t.into(), ..Default::default() };
     st.apps = vec![
         app("Microsoft.Windows.Explorer", "Explorer", ""),
@@ -675,6 +688,23 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.accounts = vec![
         plan("claude", "Claude", "Claude", vec![win("", 58.0, 7200, 18000), win("", 34.0, 4 * 86400, 7 * 86400)], 0),
         plan("codex", "Codex", "Codex", vec![win("", 81.0, 9000, 18000), win("", 61.0, 2 * 86400, 7 * 86400)], 4000),
+    ];
+    let session = |id: &str, name: &str, phase, text: &str, ago| smooth_core::claude::Session {
+        id: id.into(),
+        name: name.into(),
+        project: "harbour".into(),
+        host: String::new(),
+        pid: 1,
+        pids: vec![],
+        phase,
+        text: text.into(),
+        since: utc - ago,
+    };
+    st.sessions = vec![
+        session("a", "Colours of the pier", Phase::Question, "Which blue should the railing have?", 40),
+        session("b", "", Phase::Working, "", 200),
+        session("c", "Release notes", Phase::Done, "The notes are ready and checked.", 4000),
+        session("d", "Opening hours", Phase::Idle, "", 9000),
     ];
     st.found = crate::jobs::Found { t3: Some(2), claude: true, ..Default::default() };
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();

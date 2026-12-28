@@ -1,6 +1,7 @@
 //! Everything written outside the data folder: starting with Windows, the installed copy, and
 //! the connection to Claude Code. All of it belongs to the current user and can be undone.
 use crate::win::{call, Call};
+use smooth_core::claude;
 use smooth_core::i18n::tr;
 use smooth_core::store::write_atomic;
 use smooth_core::APP;
@@ -124,7 +125,7 @@ pub fn uninstall() -> Done {
     call(Call::Quit);
     std::thread::sleep(Duration::from_millis(1500));
     taskbar::restore();
-    if claude_undo().is_ok() {
+    if claude_undo().is_ok() & claude_unhook().is_ok() {
         // Both were only there to give the status line back.
         for f in [earlier_line(), before_us(&claude_settings())] {
             let _ = std::fs::remove_file(f);
@@ -199,15 +200,86 @@ fn write_settings(m: serde_json::Map<String, serde_json::Value>) -> Result<(), S
 fn line_of(m: &serde_json::Map<String, serde_json::Value>) -> Option<&str> {
     m.get("statusLine")?.get("command")?.as_str()
 }
+/// The data folder, if it is not the usual one: Claude Code has to say it when it calls.
+fn told_home() -> Option<String> {
+    std::env::var_os("SMOOTH_HOME").map(|h| h.to_string_lossy().replace('\\', "/"))
+}
+fn quoted(p: &str) -> String {
+    if p.contains(' ') {
+        format!("\"{p}\"")
+    } else {
+        p.into()
+    }
+}
+/// The command for the status line.
+fn line_for(exe: &str, home: Option<&str>) -> String {
+    format!("{} {FLAG}{}", quoted(exe), home.map_or(String::new(), |h| format!(" --home {}", quoted(h))))
+}
 /// Connected, and to a copy of Smooth that is still there: whoever moves or deletes it can connect again.
 pub fn claude_ready() -> bool {
-    read_settings().is_ok_and(|m| line_of(&m).is_some_and(|l| l.contains(FLAG) && copy(l).is_none_or(|p| p.is_file())))
+    read_settings().is_ok_and(|m| line_of(&m).is_some_and(|l| l.contains(FLAG) && copy(l).is_none_or(|p| p.is_file() && l.ends_with(line_for("", told_home().as_deref()).trim()))))
 }
 /// Which copy of Smooth a status line runs. `None` if that is not plain to see: whoever has put a command of their own around it knows better.
 fn copy(line: &str) -> Option<&Path> {
     let before = line.split_once(FLAG)?.0.trim();
     let p = before.strip_prefix('"').and_then(|p| p.strip_suffix('"')).unwrap_or(before);
     (Path::new(p).is_absolute() && !p.contains('"') && p.matches(':').count() == 1).then_some(Path::new(p))
+}
+fn keep_copy() -> Result<(), String> {
+    let (p, copy) = (claude_settings(), before_us(&claude_settings()));
+    if p.exists() && !copy.exists() {
+        std::fs::copy(&p, &copy).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+/// Whether the sessions of Claude Code speak to this copy.
+pub fn claude_hooked() -> bool {
+    read_settings().ok().and_then(|m| claude::hook(&m, told_home().as_deref())).is_some_and(|p| Path::new(&p).is_file())
+}
+/// Let them. Called only when the user asks for it.
+pub fn claude_hook() -> Result<(), String> {
+    let m = read_settings()?;
+    let p = claude_settings();
+    if !p.parent().is_some_and(|d| d.is_dir()) {
+        return Err(tr("Claude Code was not found on this computer").into());
+    }
+    let exe = exe().to_string_lossy().replace('\\', "/");
+    let m = claude::hooked(m, &exe, told_home().as_deref()).ok_or_else(|| format!("{}: {}", tr("This file cannot be read"), p.display()))?;
+    keep_copy()?;
+    write_settings(m)
+}
+pub fn claude_unhook() -> Result<(), String> {
+    let was = read_settings()?;
+    let now = claude::unhooked(was.clone());
+    if now == was {
+        return Ok(());
+    }
+    write_settings(now)
+}
+/// The sessions Claude Code has notes of. Those that ended badly are among them.
+pub fn claude_sessions() -> Vec<claude::Session> {
+    let notes = std::fs::read_dir(claude_settings().with_file_name("sessions")).into_iter().flatten().flatten().map(|e| e.path());
+    let notes = notes.filter(|p| p.extension().is_some_and(|e| e == "json"));
+    notes.filter_map(|p| claude::Session::read(&std::fs::read_to_string(p).ok()?)).collect()
+}
+/// The hook itself: hand on what a session has to say, if anybody is there to hear it.
+pub fn claude_told() {
+    let mut json = String::new();
+    let _ = std::io::stdin().read_to_string(&mut json);
+    // Sessions of scripts and other programs are theirs to look after.
+    if std::env::var("CLAUDE_CODE_ENTRYPOINT").is_ok_and(|e| e.starts_with("sdk")) {
+        return;
+    }
+    let Some(mut n) = claude::read(&json) else { return };
+    if let Some(s) = claude_sessions().into_iter().find(|s| s.id == n.session) {
+        (n.name, n.host) = (s.name, s.host);
+    }
+    n.pids = util::ancestors(&util::processes(), std::process::id());
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let file = crate::jobs::claude_news().join(format!("{at:024}-{}.json", std::process::id()));
+    if write_atomic(&file, n.to_json().as_bytes()).is_err() || call(Call::News).is_none() {
+        let _ = std::fs::remove_file(file);
+    }
 }
 /// Called only when the user asks for it.
 pub fn claude_setup() -> Result<(), String> {
@@ -223,16 +295,12 @@ pub fn claude_setup() -> Result<(), String> {
             let _ = std::fs::remove_file(earlier_line());
         }
     }
-    let copy = before_us(&p);
-    if p.exists() && !copy.exists() {
-        std::fs::copy(&p, &copy).map_err(|e| e.to_string())?;
-    }
+    keep_copy()?;
     // Runs in whatever shell Claude Code uses: forward slashes work in all of them.
     let path = util::short_path(&exe()).replace('\\', "/");
-    let path = if path.contains(' ') { format!("\"{path}\"") } else { path };
     let mut line = m.get("statusLine").and_then(|l| l.as_object()).cloned().unwrap_or_default();
     line.insert("type".into(), "command".into());
-    line.insert("command".into(), format!("{path} {FLAG}").into());
+    line.insert("command".into(), line_for(&path, told_home().as_deref()).into());
     m.insert("statusLine".into(), line.into());
     write_settings(m)
 }
@@ -297,11 +365,12 @@ pub fn claude_line() {
 
 #[cfg(test)]
 mod tests {
-    use super::copy;
+    use super::{copy, line_for};
     use std::path::Path;
 
     #[test]
     fn knows_which_copy_a_status_line_runs() {
+        assert_eq!(copy(&line_for("C:/My Apps/smooth.exe", Some("D:/My data"))), Some(Path::new("C:/My Apps/smooth.exe")));
         assert_eq!(copy("C:/Apps/smooth.exe --claude-statusline"), Some(Path::new("C:/Apps/smooth.exe")));
         assert_eq!(copy("\"C:/My Apps/smooth.exe\" --claude-statusline"), Some(Path::new("C:/My Apps/smooth.exe")));
         for own in [

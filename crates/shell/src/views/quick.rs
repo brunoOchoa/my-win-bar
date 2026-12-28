@@ -2,6 +2,7 @@
 use super::bar::{battery_glyph, net_glyph, percent, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::config::Theme;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 use smooth_platform::power::Mode;
@@ -245,13 +246,17 @@ fn main(ui: &mut Ui, mut a: Rect) {
 fn shortcuts(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let focus = st.timer.as_ref().is_some_and(|t| t.focus);
+    let (name, next) = match st.cfg.look.theme {
+        Theme::Black => (tr("Black"), Theme::Light),
+        Theme::Dark => (tr("Smoked"), Theme::Black),
+        Theme::Auto if c.dark => (tr("Smoked"), Theme::Black),
+        _ => (tr("Light"), Theme::Dark),
+    };
     let tiles: [(char, &str, Option<bool>, Act); 8] = [
         (g::BELL, tr("Quiet"), Some(st.cfg.alerts.do_not_disturb), Act::Set(Rc::new(|c| c.alerts.do_not_disturb ^= true))),
         (g::FOCUS, tr("Focus"), Some(focus), if focus { Act::TimerStop } else { Act::Focus }),
-        (g::BRUSH, if c.dark { tr("Dark") } else { tr("Light") }, Some(c.dark), {
-            let dark = c.dark;
-            Act::Set(Rc::new(move |c| c.look.theme = if dark { smooth_core::config::Theme::Light } else { smooth_core::config::Theme::Dark }))
-        }),
+        // From one theme to the next.
+        (g::BRUSH, name, Some(c.dark), Act::Set(Rc::new(move |c| c.look.theme = next))),
         (g::PICTURE, tr("Screenshot"), None, Act::Url("ms-screenclip:".into())),
         (g::PICKER, tr("Colour picker"), None, Act::ColorPicker),
         (g::NIGHT, tr("Night light"), None, Act::Url("ms-settings:nightlight".into())),

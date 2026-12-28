@@ -2,6 +2,7 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::agents::Phase;
 use smooth_core::config::{Count, Island, Seat};
 use smooth_core::date::{Date, DAY};
 use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
@@ -30,7 +31,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
-            Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
+            Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() && st.sessions.is_empty() { 210.0 } else { plans_height(st) + sessions_height(st) - 10.0 }).min(max).min(620.0)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
@@ -289,13 +290,65 @@ fn limits(ui: &mut Ui, mut a: Rect) {
     title(ui, &mut a, tr("AI limits"), "");
     ui.icon_button(gear, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Ai)));
     a.cut_top(4.0);
-    if plans(st).next().is_none() {
+    if plans(st).next().is_none() && st.sessions.is_empty() {
         let foot = a.cut_bottom(36.0);
         ui.empty(a, g::BOLT, tr("No numbers yet"), tr("Choose where they should come from"));
         ui.button(foot, None, tr("Choose sources"), Kind::Normal, Act::Open(What::Settings(Page::Ai)));
         return;
     }
-    ui.out.body = Some((a, plans_height(st)));
+    ui.out.body = Some((a, plans_height(st) + sessions_height(st) - 10.0));
+}
+const SESSIONS: f32 = 28.0;
+const SESSION: f32 = 62.0;
+fn sessions_height(st: &State) -> f32 {
+    if st.sessions.is_empty() {
+        0.0
+    } else {
+        SESSIONS + st.sessions.len() as f32 * SESSION
+    }
+}
+/// The open sessions of Claude Code; a click goes there.
+fn sessions(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    if st.sessions.is_empty() {
+        return;
+    }
+    let mut h = a.cut_top(SESSIONS);
+    ui.right("Claude Code", h.cut_right(120.0).inset(4.0, 0.0), 12.0, 400, c.faint);
+    ui.text(tr("Sessions"), h.inset(4.0, 0.0), 12.5, 600, c.dim);
+    for s in &st.sessions {
+        let mut r = a.cut_top(SESSION);
+        // The last one has no room for the gap below it.
+        r.h = SESSION - 10.0;
+        ui.card(r);
+        let (what, col) = match s.phase {
+            Phase::Idle => (tr("Idle"), c.faint),
+            p => (
+                doing(p),
+                if p.waits() {
+                    c.warn
+                } else if p == Phase::Failed {
+                    c.bad
+                } else if p == Phase::Done {
+                    c.good
+                } else {
+                    c.accent
+                },
+            ),
+        };
+        let more = if s.text.is_empty() && !s.name.is_empty() { &s.project } else { &s.text };
+        let below = if more.is_empty() { what.to_string() } else { format!("{what} · {more}") };
+        ui.spot(r, &format!("{}: {below}", s.title()), 18.0, Act::ClaudeGo(s.id.clone()));
+        ui.p.circle(r.x + 19.0, r.cy(), 4.5, col);
+        let mut q = rect(r.x + 36.0, r.y + 7.0, r.w - 50.0, r.h - 14.0);
+        let mut t = q.cut_top(20.0);
+        let ago = super::home::ago(st, s.since);
+        let w = ui.p.measure(&ago, 11.5, 400) + 4.0;
+        ui.right(&ago, t.cut_right(w), 11.5, 400, c.faint);
+        t.cut_right(8.0);
+        ui.text(s.title(), t, 13.0, 600, c.text);
+        ui.text(&below, q.cut_top(18.0), 12.0, 400, if s.phase.waits() { c.text } else { c.dim });
+    }
 }
 fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     let (st, c, now) = (ui.st, ui.c, utc(ui.st));
@@ -521,9 +574,11 @@ pub fn body(ui: &mut Ui, w: &What) {
     if *w == What::Widget(Island::Ai) {
         let all: Vec<_> = plans(st).cloned().collect();
         for p in &all {
-            let r = a.cut_top(plan_height(p, utc(st)));
-            plan(ui, rect(r.x, r.y, r.w, r.h - 10.0), p);
+            let h = plan_height(p, utc(st));
+            let r = a.cut_top(h);
+            plan(ui, rect(r.x, r.y, r.w, h - 10.0), p);
         }
+        sessions(ui, a);
         return;
     }
     if *w != What::Widget(Island::Wallpaper) {

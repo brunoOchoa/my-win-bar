@@ -44,7 +44,12 @@ pub fn draw(ui: &mut Ui, step: u8) {
             let set = |t: Theme| Act::Set(Rc::new(move |c| c.look.theme = t));
             ui.segments(
                 a.cut_top(42.0),
-                &[(tr("Dark").into(), t == Theme::Dark, set(Theme::Dark)), (tr("Light").into(), t == Theme::Light, set(Theme::Light)), (tr("Like Windows").into(), t == Theme::Auto, set(Theme::Auto))],
+                &[
+                    (tr("Smoked").into(), t == Theme::Dark, set(Theme::Dark)),
+                    (tr("Black").into(), t == Theme::Black, set(Theme::Black)),
+                    (tr("Light").into(), t == Theme::Light, set(Theme::Light)),
+                    (tr("Like Windows").into(), t == Theme::Auto, set(Theme::Auto)),
+                ],
             );
             a.cut_top(14.0);
             ui.text(tr("Place on the screen"), a.cut_top(26.0), 12.5, 600, c.dim);

@@ -36,7 +36,7 @@ One pair per screen, however many islands there are, is what makes a pill able t
 resized. With *Floating panels* enabled, the same pair draws the panel separately and leaves the islands in place.
 Neither window ever takes part in Alt+Tab, Win+Tab or “show desktop”.
 
-Above the painted content come live window pictures from the window manager (`compose/thumbs.rs`).
+Above the painted content come live window pictures from the window manager (`compose/thumbs.rs`), or the cards of Alt+Tab (`compose/reel.rs`).
 
 ## Glass
 
@@ -275,13 +275,14 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | `timer.json` | there only during an update: the timer that was running |
 | `update.json` | which version ran last, and which one you have been told about |
 | `claude.json` | the last plan limits Claude Code reported |
+| `claude-news/` | what sessions of Claude Code have just said; read and deleted at once |
 | `crash.txt` | the last panic, if there was one; it is not sent anywhere |
 
 Every file is written next to the old one and then swapped in, so a power cut leaves either the old or the new version.
 
 ## Trying things
 
-- `smooth --try` starts beside the taskbar and takes no keys.
+- `smooth --try` starts beside the taskbar and takes no keys but Alt+Tab.
 - `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
   `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.

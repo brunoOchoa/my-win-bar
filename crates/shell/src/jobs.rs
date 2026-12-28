@@ -22,6 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 /// Everything that arrives from other threads.
 pub enum Msg {
+    Sessions(Vec<smooth_core::claude::Session>),
     Key(os::keys::Key),
     Track(Option<os::media::Track>),
     Players(Vec<os::media::Player>),
@@ -374,8 +375,37 @@ pub fn github(link: &Link, user: &str) {
 pub fn claude_file() -> PathBuf {
     data_dir().join("claude.json")
 }
+/// Where its hooks leave what the sessions have to say, for a moment.
+pub fn claude_news() -> PathBuf {
+    data_dir().join("claude-news")
+}
 fn age(p: &std::path::Path) -> Option<i64> {
     Some(p.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64)
+}
+/// What each session of Claude Code said last, and when.
+pub type Heard = std::collections::HashMap<String, (smooth_core::claude::News, i64)>;
+/// The sessions of Claude Code that are open now.
+pub fn sessions(heard: &Heard) -> Vec<smooth_core::claude::Session> {
+    let mut all = crate::install::claude_sessions();
+    if all.is_empty() {
+        return all;
+    }
+    let running = os::util::processes();
+    // A number may have been given to another program since.
+    let runs = |pid| running.get(&pid).is_some_and(|p| ["claude", "node", "bun"].iter().any(|n| p.1.to_ascii_lowercase().starts_with(n)));
+    all.retain(|s| runs(s.pid));
+    for s in &mut all {
+        s.pids.extend(os::util::ancestors(&running, s.pid));
+        if let Some((n, at)) = heard.get(&s.id) {
+            s.told(n, *at, age(n.transcript.as_ref()).unwrap_or(0));
+        }
+    }
+    smooth_core::claude::order(&mut all);
+    all
+}
+pub fn look_for_sessions(link: &Link, heard: &Heard) {
+    let (link, heard) = (link.clone(), heard.clone());
+    thread("sessions", move || link.send(Msg::Sessions(sessions(&heard))));
 }
 /// What the search for limits came upon.
 #[derive(Clone, Debug, Default, PartialEq)]

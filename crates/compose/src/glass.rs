@@ -59,7 +59,7 @@ impl GlassStyle {
         }
         let inset = reach + corner;
         let n = (inset * 2.0) as u32 + 2;
-        let px = shadow_pixels(n, reach, corner, self.strength);
+        let px = shadow_pixels((n, n), reach, corner, self.strength);
         let layer = gfx.layer()?;
         layer.paint(n as f32, n as f32, 1.0, |p| p.raw(n, n, &px))?;
         layer.stretch()?;
@@ -71,14 +71,13 @@ impl GlassStyle {
     }
 }
 
-fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
-    let half = n as f32 / 2.0;
-    let edge = half - reach;
-    let mut out = Vec::with_capacity((n * n * 4) as usize);
-    for y in 0..n {
-        for x in 0..n {
-            let (px, py) = ((x as f32 + 0.5 - half).abs(), (y as f32 + 0.5 - half).abs());
-            let (qx, qy) = (px - edge + corner, py - edge + corner);
+pub(crate) fn shadow_pixels((w, h): (u32, u32), reach: f32, corner: f32, strength: f32) -> Vec<u8> {
+    let half = (w as f32 / 2.0, h as f32 / 2.0);
+    let mut out = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let (px, py) = ((x as f32 + 0.5 - half.0).abs(), (y as f32 + 0.5 - half.1).abs());
+            let (qx, qy) = (px - half.0 + reach + corner, py - half.1 + reach + corner);
             let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - corner;
             // A wide soft fall-off plus a tight contact shadow.
             let soft = (1.0 - (d / reach + 0.12).clamp(0.0, 1.0)).powi(3) * 0.62;
@@ -479,6 +478,13 @@ impl Glass {
                 let _ = put(v, h!("Opacity"), 1.0);
             }
         }
+    }
+    /// Lean to a side and fade, as something that is pulled away does.
+    pub fn lean(&self, degrees: f32, seen: f32, on: Option<Spring>) -> Result<()> {
+        let r = self.target().rect;
+        self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: r.cy(), Z: 0.0 })?;
+        go(&self.root, h!("RotationAngleInDegrees"), None, degrees, on, Duration::ZERO)?;
+        go(&self.root, h!("Opacity"), None, seen, on, Duration::ZERO)
     }
     /// On its way out, but still to be seen.
     pub fn leaving(&self) -> bool {

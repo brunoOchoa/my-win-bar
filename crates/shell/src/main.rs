@@ -29,7 +29,7 @@ use windows::Win32::UI::HiDpi::*;
 
 const HELP: &str = "smooth [option]
   (nothing)     start, or open the settings of the running copy
-  --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
+  --try         start beside the Windows taskbar: nothing is hidden, only Alt+Tab is taken
   --quit        end the running copy
   --restore     bring the Windows taskbar back
   --install     copy to your programs, with a shortcut
@@ -41,6 +41,12 @@ const PATIENCE: Duration = Duration::from_secs(2);
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Claude Code starts us without the variable that says which copy it is about.
+    if let Some(i) = args.iter().position(|a| a == "--home").filter(|_| args[0].starts_with("--claude-")) {
+        if let Some(home) = args.get(i + 1) {
+            std::env::set_var("SMOOTH_HOME", home);
+        }
+    }
     let arg = |i: usize| args.get(i).map_or("", |s| s.as_str());
     let first = arg(0);
     if matches!(first, "--render" | "--help" | "-h" | "/?" | "--version") {
@@ -76,6 +82,7 @@ fn main() {
         "--install" => end(install::install()),
         "--uninstall" => end(install::uninstall()),
         "--claude-statusline" => install::claude_line(),
+        "--claude-hook" => install::claude_told(),
         "--version" => println!("{} {}", smooth_core::APP, env!("CARGO_PKG_VERSION")),
         "--help" | "-h" | "/?" => println!("{HELP}"),
         other => {

@@ -65,6 +65,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
+        What::Note(..) => tr("Notifications").into(),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
     }
 }
@@ -98,6 +99,7 @@ pub fn topics(w: &What) -> u32 {
         What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
+        What::Note(..) => NOTES | ICONS,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
     }
 }
@@ -164,7 +166,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Clips => clips::size(ctx),
         What::Shot => clips::shot_size(st),
         What::Update => update::size(st, sh, ctx),
-        What::Switcher => switcher::size(st, ctx),
+        What::Switcher => switcher::size(st, sh, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
@@ -172,6 +174,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
         What::Welcome(_) => welcome::SIZE,
+        What::Note(..) => smooth_core::stack::CARD,
     }
 }
 
@@ -199,6 +202,8 @@ pub fn radius(w: &What, h: f32) -> f32 {
         What::Menu(_) => 22.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
+        What::Note(..) => 26.0,
+        What::Switcher => 24.0,
         What::Widget(_) | What::Weather | What::Windows(_) => 30.0,
         _ => 38.0,
     }
@@ -225,9 +230,34 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
             ui.center(t, a.inset(6.0, 0.0), 12.5, 400, ui.c.text)
         }
+        What::Note(id, front) => note(ui, *id, *front),
         What::Settings(p) => settings::draw(ui, *p),
         What::Welcome(n) => welcome::draw(ui, *n),
     }
+}
+
+/// A card on the stack.
+fn note(ui: &mut Ui, id: u32, front: bool) {
+    use crate::ui::g;
+    use smooth_core::{i18n::tr, rect};
+    let (st, c) = (ui.st, ui.c);
+    let Some(n) = st.stack.card(id) else { return };
+    let a = ui.p.area();
+    let many = st.stack.cards.len() > 1 && !st.stack.open;
+    let label = format!("{}: {}. {}", n.app, n.title, n.body);
+    ui.spot(a, &label, 26.0, if many { Act::CardsSpread } else { Act::CardOpen(id) });
+    if !front {
+        return;
+    }
+    let mut r = a.inset(14.0, 0.0);
+    ui.sender(n, r.cut_left(34.0).center(34.0, 34.0));
+    r.cut_left(12.0);
+    let close = r.cut_right(28.0).center(28.0, 28.0);
+    r.cut_right(6.0);
+    let body = n.body.replace('\n', " · ");
+    ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
+    ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
+    ui.icon_button(close, g::CLOSE, tr("Dismiss"), Act::CardDismiss(id));
 }
 
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.

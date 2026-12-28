@@ -39,6 +39,8 @@ pub enum Grab {
     /// An app being moved along the bar.
     App(String, isize),
     Island(Island),
+    /// A card of the stack being pulled aside, and where the pointer took it.
+    Card(u32, f32),
     /// A window hanging on the pointer by its picture.
     Window,
 }
@@ -101,10 +103,6 @@ impl App {
         let Some(n) = self.index(h) else { return };
         let pos = (sx, sy);
         self.last = pos;
-        if self.switch_cursor.is_some() && pointer_moved(&mut self.switch_cursor, pos) && matches!(self.hover, Some((_, Slot::Sheet, _))) {
-            // Re-evaluate hover if a synthetic move already cached the spot under the still cursor.
-            self.hover = None;
-        }
         if matches!(self.grab, Grab::Window) {
             return self.haul();
         }
@@ -131,6 +129,13 @@ impl App {
                     return;
                 }
                 match (slot, drag.clone()) {
+                    (Slot::Note(i), _) if (x - px).abs() > ISLAND_DRAG => {
+                        let (i, place, from) = (*i, *place, *px);
+                        let Some(card) = self.st.stack.cards.get(i as usize).map(|c| c.0) else { return };
+                        self.feel(n, Slot::Note(i), place, None);
+                        self.grab = Grab::Card(card, from);
+                        self.pull_card(card, x - from);
+                    }
                     (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG => {
                         let place = *place;
                         self.hide_tip();
@@ -176,8 +181,16 @@ impl App {
                 let i = *i;
                 self.drag_island(n, i, x);
             }
+            Grab::Card(card, from) => {
+                let (card, from) = (*card, *from);
+                self.pull_card(card, x - from);
+            }
             Grab::Window => {}
         }
+    }
+    fn pull_card(&mut self, card: u32, dx: f32) {
+        self.shown.pulled = Some((card, dx));
+        self.dirty |= topic::VIEW;
     }
 
     /// The window on the pointer follows it, and where it would go is marked.
@@ -257,15 +270,6 @@ impl App {
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
         win::text_cursor(spot.as_ref().is_some_and(|s| s.role == Role::Field));
-        // Pointing chooses in the switcher only after the cursor has moved.
-        if let (Some(What::Switcher), Some(Act::Window(w))) = (self.panel(), spot.as_ref().map(|s| &s.act)) {
-            if self.switch_cursor.is_none() {
-                if let Some(i) = self.st.switch.iter().position(|x| x == w).filter(|i| *i != self.st.selected) {
-                    self.st.selected = i;
-                    self.dirty |= topic::VIEW;
-                }
-            }
-        }
         self.previews(hit, spot.map(|s| (s.act, s.tip)));
     }
 
@@ -480,6 +484,15 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => self.drop_window(),
+            Grab::Card(card, from) => {
+                if smooth_core::stack::thrown(x - from) {
+                    // It is still known as the pulled one, so it leaves to that side.
+                    self.drop_card(card);
+                } else {
+                    self.shown.pulled = None;
+                }
+                self.dirty |= topic::VIEW;
+            }
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -509,6 +522,10 @@ impl App {
             }
             Grab::Window => {
                 self.shown.cargo = None;
+                self.dirty |= topic::VIEW;
+            }
+            Grab::Card(..) => {
+                self.shown.pulled = None;
                 self.dirty |= topic::VIEW;
             }
             Grab::Text(..) => {}
@@ -607,6 +624,12 @@ impl App {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
+        if slot == Slot::Sheet && self.panel() == Some(&What::Switcher) {
+            self.turned += delta;
+            let steps = self.turned / 120;
+            self.turned -= steps * 120;
+            return self.choose(-steps as isize);
+        }
         let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
         if bar {
             // Fine wheels send many small steps.
@@ -1147,7 +1170,12 @@ impl App {
     }
     pub fn open_switcher(&mut self) {
         if keys::SWITCHING.load(Relaxed) && !self.switch_all.is_empty() {
-            self.open(What::Switcher, Some(self.here()), None);
+            let here = self.here();
+            if let Some((show, k)) = self.screen(here).map(|s| (s.show, s.scale)) {
+                let size = |h: &isize| Some((*h, smooth_compose::reel::source_size(show, *h).map(|s| (s.0 / k, s.1 / k))?));
+                self.st.shots = self.switch_all.iter().filter_map(size).collect();
+            }
+            self.open(What::Switcher, Some(here), None);
         }
     }
     fn end_switch(&mut self, back: bool) {
@@ -1167,9 +1195,8 @@ impl App {
         let filter = !self.st.draft(Field::Filter).is_empty();
         match k {
             VK_ESCAPE => return self.end_switch(true),
-            VK_LEFT => return self.choose(-1),
-            VK_RIGHT => return self.choose(1),
-            VK_UP | VK_DOWN => return self.go_switcher(if k == VK_UP { -1.0 } else { 1.0 }),
+            VK_LEFT | VK_UP => return self.choose(-1),
+            VK_RIGHT | VK_DOWN => return self.choose(1),
             VK_DELETE => {
                 if let Some(h) = self.st.switch.get(self.st.selected).copied() {
                     wins::close(h);
@@ -1198,20 +1225,6 @@ impl App {
             }
         }
         self.filter_switcher();
-    }
-    /// One row up or down.
-    fn go_switcher(&mut self, dy: f32) {
-        let Some((n, slot)) = self.front() else { return };
-        let Some(s) = self.screens[n].surface(slot) else { return };
-        let Some(here) = s.page.out.spots.get(self.st.selected).map(|s| s.r) else { return };
-        let best = s.page.out.spots.iter().enumerate().filter(|(_, s)| (s.r.y - here.y) * dy > 1.0).min_by(|a, b| {
-            let d = |r: &Rect| (r.y - here.y).abs() * 10.0 + (r.cx() - here.cx()).abs();
-            d(&a.1.r).total_cmp(&d(&b.1.r))
-        });
-        if let Some((i, _)) = best {
-            self.st.selected = i;
-            self.dirty |= topic::VIEW;
-        }
     }
     fn filter_switcher(&mut self) {
         let q = self.st.draft(Field::Filter).trim().to_string();
@@ -1327,17 +1340,6 @@ fn answer(open: Option<(&What, isize)>, key: &What, here: isize, any: bool) -> A
     }
 }
 
-fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
-    match *origin {
-        Some(start) if (at.0 - start.0).abs().max((at.1 - start.1).abs()) <= 4 => false,
-        Some(_) => {
-            *origin = None;
-            true
-        }
-        None => true,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1361,16 +1363,5 @@ mod tests {
         assert_eq!(answer(Some((&home, 1)), &start, 2, true), Answer::Move);
         assert_eq!(answer(Some((&start, 1)), &clips, 1, false), Answer::Open);
         assert_eq!(answer(Some((&clips, 1)), &clips, 2, false), Answer::Move);
-    }
-
-    #[test]
-    fn switcher_ignores_still_cursor_until_it_moves() {
-        let mut origin = Some((500, 300));
-        assert!(!pointer_moved(&mut origin, (500, 300)));
-        assert!(!pointer_moved(&mut origin, (504, 297)));
-        assert_eq!(origin, Some((500, 300)));
-        assert!(pointer_moved(&mut origin, (505, 300)));
-        assert_eq!(origin, None);
-        assert!(pointer_moved(&mut origin, (500, 300)));
     }
 }

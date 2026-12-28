@@ -50,7 +50,10 @@ choice!(
     DiskShows { Free, Activity }
 );
 choice!(Glass { Live, Wallpaper, Solid });
-choice!(Theme { Dark, Light, Auto });
+choice!(
+    /// `Dark` is smoked and warm glass, `Black` nearly opaque and without a colour of its own.
+    Theme { Dark, Black, Light, Auto }
+);
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
@@ -267,6 +270,8 @@ pub struct Alerts {
     pub codes: bool,
     pub seconds: u32,
     pub agents: Agents,
+    /// Sessions of Claude Code. Its hooks have to be there too.
+    pub claude: Agents,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
     pub muted: Vec<String>,
@@ -406,7 +411,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, claude: Agents::Off, shots: true, muted: vec![] }
     }
 }
 impl Default for Games {

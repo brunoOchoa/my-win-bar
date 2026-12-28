@@ -38,10 +38,41 @@ pub fn take(p: PWSTR) -> String {
 /// `%LOCALAPPDATA%\Smooth`, or `SMOOTH_HOME` for tests and portable use.
 pub fn data_dir() -> PathBuf {
     if let Some(p) = std::env::var_os("SMOOTH_HOME") {
-        return p.into();
+        // Written one way only: copies find each other by this name.
+        return PathBuf::from(p).components().collect();
     }
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     base.join(smooth_core::APP)
+}
+
+/// All programs that run: which one started them, and the name of the file.
+pub fn processes() -> std::collections::HashMap<u32, (u32, String)> {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    let mut all = std::collections::HashMap::new();
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return all };
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(snap, &mut e).is_ok();
+        while more {
+            let len = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
+            all.insert(e.th32ProcessID, (e.th32ParentProcessID, String::from_utf16_lossy(&e.szExeFile[..len])));
+            more = Process32NextW(snap, &mut e).is_ok();
+        }
+        let _ = CloseHandle(snap);
+    }
+    all
+}
+/// The programs this one was started by, the nearest first, up to the desktop.
+pub fn ancestors(all: &std::collections::HashMap<u32, (u32, String)>, pid: u32) -> Vec<u32> {
+    let (mut out, mut at) = (vec![], pid);
+    while let Some((parent, _)) = all.get(&at) {
+        match all.get(parent) {
+            Some((_, name)) if !name.eq_ignore_ascii_case("explorer.exe") && !out.contains(parent) && out.len() < 16 => out.push(*parent),
+            _ => break,
+        }
+        at = *parent;
+    }
+    out
 }
 
 pub fn now() -> i64 {

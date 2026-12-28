@@ -141,6 +141,8 @@ pub enum Drawn {
     Dot(Color),
     /// The mark of Start.
     Mark,
+    /// The name of an app, how wide it is, and what else there is to say.
+    Words(String, f32, String),
 }
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
@@ -149,6 +151,7 @@ impl PartialEq for Drawn {
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) => true,
+            (Drawn::Words(a, w, b), Drawn::Words(x, v, y)) => a == x && w == v && b == y,
             _ => false,
         }
     }
@@ -424,6 +427,12 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        Drawn::Words(name, w, more) => {
+            p.text(name, rect(r.x, r.y, w.min(r.w), r.h), Ui::style(13.5, 600, c.text, Align::Left));
+            if r.w > w + 24.0 {
+                p.text(more, rect(r.x + w + 10.0, r.y, r.w - w - 10.0, r.h), Ui::style(13.5, 400, c.dim, Align::Left));
+            }
+        }
         // Four drops around a point.
         Drawn::Mark => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {

@@ -562,7 +562,9 @@ impl Page {
                     }
                     if fresh && !first {
                         fade(holder, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
-                        scale(&l.visual, Some(0.35), 1.0, cx.motion.bounce(), Duration::ZERO)?;
+                        // Words would only be a blur.
+                        let from = if matches!(s.draw, Drawn::Words(..)) { 0.94 } else { 0.35 };
+                        scale(&l.visual, Some(from), 1.0, cx.motion.bounce(), Duration::ZERO)?;
                     }
                 }
             }

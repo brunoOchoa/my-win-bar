@@ -9,7 +9,9 @@ use crate::win;
 use smooth_compose::goo::{Cling, Pool};
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
-use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape, Thumbs};
+use smooth_compose::reel::{Card, Look};
+use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Reel, Shape, Thumbs};
+use smooth_core::color::Color;
 use smooth_core::config::{Edge, Island};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
@@ -118,6 +120,8 @@ pub struct Shown {
     /// An island under the pointer while it is being dragged, and the pointer's place.
     pub held: Option<(Island, f32)>,
     pub cargo: Option<Cargo>,
+    /// A card of the stack that is pulled aside, and how far.
+    pub pulled: Option<(u32, f32)>,
 }
 
 /// The layers of a screen, from the top.
@@ -126,6 +130,8 @@ pub enum Slot {
     Menu,
     Sheet,
     Pop,
+    /// A card of the stack, counted from the newest.
+    Note(u8),
     Bar(Island),
 }
 
@@ -157,6 +163,8 @@ pub struct Overlay {
     thumbs: Thumbs,
     thumbs_at: Option<Instant>,
     thumbs_for: Vec<(isize, Rect)>,
+    /// The windows of Alt+Tab. It draws where `thumbs` would, so there is only one of them at a time.
+    reel: Option<Reel>,
     strip: Option<Strip>,
     strip_at: Option<Instant>,
     pub bar: Vec<(Island, Surface)>,
@@ -168,6 +176,8 @@ pub struct Overlay {
     sheet: Option<Surface>,
     menu: Option<Surface>,
     tip: Option<Surface>,
+    /// The messages that have just come, the newest first.
+    cards: Vec<(u32, Surface)>,
     /// The picture under the pointer, and the outline and the shade of the place the window goes to.
     cargo: Option<Surface>,
     target: Option<[Frame; 2]>,
@@ -230,6 +240,7 @@ impl Overlay {
             thumbs: Thumbs::new(show),
             thumbs_at: None,
             thumbs_for: vec![],
+            reel: None,
             strip: None,
             strip_at: None,
             bar: vec![],
@@ -239,6 +250,7 @@ impl Overlay {
             sheet: None,
             menu: None,
             tip: None,
+            cards: vec![],
             cargo: None,
             target: None,
             leaving: vec![],
@@ -290,7 +302,13 @@ impl Overlay {
         self.sticky = None;
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self
+            .bar
+            .iter_mut()
+            .map(|b| &mut b.1)
+            .chain(self.cards.iter_mut().map(|c| &mut c.1))
+            .chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten())
+        {
             s.redo(&cx, &self.style)?;
         }
         self.target = None;
@@ -427,6 +445,7 @@ impl Overlay {
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
+                What::Switcher => views::switcher::place(cx.ctx, s),
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
@@ -465,7 +484,7 @@ impl Overlay {
                         _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
                         _ => (p.from.cx(), if bottom { r.bottom() } else { r.y }),
                     };
-                    let time = if p.what == What::Switcher { motion.popover().mul_f32(0.6) } else { motion.popover() };
+                    let time = motion.popover();
                     let from = glass(self.born).filter(|_| drips && !motion.drip(false).is_zero());
                     let dripped = from.is_some_and(|g| s.glass.drip(g, &self.bars, self.scale, motion.drip(false)).is_ok());
                     if let (true, Some(g)) = (dripped, from) {
@@ -489,6 +508,9 @@ impl Overlay {
                 (None, None) => {}
             }
         }
+        let pill = places.iter().find(|p| p.0 == Island::Pill).map(|p| p.1).filter(|_| self.side.shows(Island::Pill) && panel.is_none());
+        self.pile(st, motion, pill, panel.is_some(), shown.pulled, dirty)?;
+        self.spin(st, motion, panel.as_ref().is_some_and(|p| p.what == What::Switcher));
         self.haul(st, motion, shown.cargo.as_ref(), dirty)?;
         self.stick(st, motion, shown.held.map(|h| h.0).filter(|_| shown.panel.is_none()), panel.is_some());
         if self.cargo.is_none() {
@@ -496,6 +518,97 @@ impl Overlay {
         }
         self.mask(st);
         Ok(())
+    }
+
+    /// The messages that have just come, on top of each other or spread out from the pill.
+    fn pile(&mut self, st: &State, motion: Motion, pill: Option<Rect>, covered: bool, pulled: Option<(u32, f32)>, dirty: u32) -> Result<()> {
+        use smooth_core::stack;
+        let up = st.cfg.bar.edge == Edge::Bottom;
+        let pill = pill.filter(|_| st.stack.monitor == self.m.id);
+        let places = pill.map_or(vec![], |p| stack::places(st.stack.cards.len(), st.stack.open, p, up, (self.ctx.w, layout::MARGIN)));
+        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let source = self.bar.iter().find(|b| b.0 == Island::Pill && self.side.shows(b.0)).map(|b| &b.1.glass);
+        let (none_before, mut old) = (self.cards.is_empty(), std::mem::take(&mut self.cards));
+        let mut above: Option<ContainerVisual> = None;
+        for (i, r) in places.iter().enumerate() {
+            let id = st.stack.cards[i].0;
+            let what = What::Note(id, i == 0 || st.stack.open);
+            let dx = pulled.filter(|p| p.0 == id).map(|p| p.1);
+            let at = r.offset(dx.unwrap_or(0.0), 0.0);
+            let s = match old.iter().position(|c| c.0 == id) {
+                Some(k) => {
+                    let mut s = old.remove(k).1;
+                    // The further from the pill, the later it is there.
+                    let spring = motion.follow().map(|s| smooth_motion::Spring::new(s.omega * (1.0 - 0.09 * i as f32), s.zeta));
+                    let spring = if dx.is_some() { None } else { spring };
+                    let moved = s.rect != at;
+                    s.update(&cx, &self.style, &what, at, dirty, spring)?;
+                    if moved {
+                        let (lean, seen) = stack::pulled(dx.unwrap_or(0.0));
+                        s.glass.lean(lean, seen, spring)?;
+                    }
+                    s
+                }
+                None => {
+                    let s = Surface::new(&cx, &self.style, (self.m.w as f32, self.m.h as f32), &what, at, (0.5, if up { 1.0 } else { 0.0 }))?;
+                    match &above {
+                        Some(a) => self.panels.Children()?.InsertBelow(&s.glass.root, a)?,
+                        None => self.panels.Children()?.InsertAtTop(&s.glass.root)?,
+                    }
+                    // The first one drips out of the pill.
+                    let from = source.filter(|_| i == 0 && none_before && !motion.drip(false).is_zero());
+                    if from.is_none_or(|g| s.glass.drip(g, &self.bars, self.scale, motion.drip(false)).is_err()) {
+                        s.glass.dry();
+                        let p = pill.unwrap_or(at);
+                        s.glass.pop_in((p.cx() * self.scale, p.cy() * self.scale), motion.popover())?;
+                    }
+                    s
+                }
+            };
+            above = Some(s.glass.root.clone());
+            self.cards.push((id, s));
+        }
+        let last = self.cards.is_empty() && !covered;
+        for (k, (id, mut s)) in old.into_iter().enumerate() {
+            let thrown = pulled.filter(|p| p.0 == id && !st.stack.cards.iter().any(|c| c.0 == id)).map(|p| p.1);
+            if let Some(dx) = thrown {
+                let r = s.rect.offset(dx.signum() * 260.0, 0.0);
+                let what = s.what.clone();
+                s.update(&cx, &self.style, &what, r, 0, motion.retreat())?;
+            }
+            let into = source.filter(|_| last && k == 0 && thrown.is_none() && !motion.drip(true).is_zero());
+            if into.is_none_or(|g| s.glass.drain(g, &self.bars, self.scale, motion.drip(true)).is_err()) {
+                s.glass.dry();
+                s.glass.pop_out(motion.popover())?;
+            }
+            self.leaving.push((s, None));
+        }
+        Ok(())
+    }
+
+    /// The windows of Alt+Tab, or their way out.
+    fn spin(&mut self, st: &State, motion: Motion, on: bool) {
+        if !on {
+            if let Some(r) = &mut self.reel {
+                r.leave(motion.retreat(), motion.popover().mul_f32(1.3));
+            }
+            return;
+        }
+        let k = self.scale;
+        if self.reel.as_ref().is_none_or(Reel::leaving) {
+            self.reel = None;
+            self.thumbs.recover();
+            let look = Look { radius: 18.0 * k, base: st.pal.solid, rim: Color::WHITE.alpha(0.16), reach: (38.0 * k).round(), shadow: Self::shadow(st), icon: 72.0 * k };
+            // Without it the pill still says which window is next.
+            self.reel = Reel::new(&self.gfx, self.show, look).ok();
+        }
+        let Some(r) = &mut self.reel else { return };
+        let cards: Vec<Card> =
+            views::switcher::cards(st, self.ctx).into_iter().map(|c| Card { at: ((c.at.0 * k).round(), (c.at.1 * k).round()), size: ((c.size.0 * k).round(), (c.size.1 * k).round()), ..c }).collect();
+        let icon = |h: isize| st.owner.get(&h).and_then(|id| st.icon(id));
+        if r.show(&cards, icon, motion.turn(), motion.retreat()).is_err() {
+            self.reel = None;
+        }
     }
 
     /// While an island is dragged, it and its neighbours are liquid.
@@ -581,6 +694,7 @@ impl Overlay {
             (None, None) => {}
         }
         if self.cargo.is_some() {
+            self.reel = None;
             self.thumbs_at = None;
             self.thumbs_for.clear();
             let list = self.wanted_pictures();
@@ -624,6 +738,7 @@ impl Overlay {
     }
     /// Drop the thumbnail composition device after a display or graphics reset and refresh any open preview.
     pub fn recover_thumbs(&mut self) {
+        self.reel = None;
         self.thumbs.recover();
         self.thumbs_for.clear();
         let list = self.wanted_pictures();
@@ -644,6 +759,9 @@ impl Overlay {
     /// cannot travel with it: they go when it sets out, and come when it is there.
     fn pictures(&mut self, motion: Motion) {
         let list = self.wanted_pictures();
+        if !list.is_empty() {
+            self.reel = None;
+        }
         let now = Instant::now();
         let there = self.pop.as_ref().map_or(Duration::ZERO, |s| s.glass.left(now));
         let delay = if self.sheet.is_some() { motion.content_out() / 2 } else { motion.popover().max(there) };
@@ -688,9 +806,12 @@ impl Overlay {
             let r = px(r, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
-        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
+        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain(self.cards.iter().map(|c| &c.1)).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
             let r = px(s.rect, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(&s.what, s.rect.h) * k) as i32));
+        }
+        for s in self.sheet.iter().filter(|s| s.what == What::Switcher) {
+            v.extend(s.page.out.spots.iter().map(|p| px(p.r.offset(s.rect.x, s.rect.y), k)).map(|r| (r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (18.0 * k) as i32)));
         }
         if v != self.region {
             let bounds = smooth_core::layout::input_bounds(&v, self.m.w, self.m.h);
@@ -730,16 +851,21 @@ impl Overlay {
                 }
             }
         }
-        for s in [&mut self.tip, &mut self.cargo].into_iter().flatten() {
+        for s in [&mut self.tip, &mut self.cargo].into_iter().flatten().chain(self.cards.iter_mut().map(|c| &mut c.1)) {
             s.swapped = false;
         }
         out
+    }
+    /// The places of the cards on the stack.
+    pub fn notes(&self) -> impl Iterator<Item = Slot> {
+        (0..self.cards.len() as u8).map(Slot::Note)
     }
     pub fn surface(&self, s: Slot) -> Option<&Surface> {
         match s {
             Slot::Menu => self.menu.as_ref(),
             Slot::Sheet => self.sheet.as_ref(),
             Slot::Pop => self.pop.as_ref(),
+            Slot::Note(i) => self.cards.get(i as usize).map(|c| &c.1),
             Slot::Bar(i) => self.bar.iter().find(|b| b.0 == i).map(|b| &b.1),
         }
     }
@@ -750,6 +876,7 @@ impl Overlay {
             Slot::Menu => self.menu.as_mut(),
             Slot::Sheet => self.sheet.as_mut(),
             Slot::Pop => self.pop.as_mut(),
+            Slot::Note(i) => self.cards.get_mut(i as usize).map(|c| &mut c.1),
             Slot::Bar(i) => self.bar.iter_mut().find(|b| b.0 == i).map(|b| &mut b.1),
         }?;
         Some(f(&cx, surface))
@@ -757,6 +884,7 @@ impl Overlay {
     /// What is at a point, from the top layer down.
     pub fn hit(&self, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
         let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop];
+        slots.extend(self.notes());
         // An open panel covers its neighbours.
         let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.side.shows(b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
         slots.extend(open.into_iter().chain(rest).map(|b| Slot::Bar(b.0)));
@@ -766,7 +894,9 @@ impl Overlay {
                 let What::Island(i) = f.what else { return None };
                 self.to_the_edge(st, i, f.rect).contains(x, y).then(|| ((x - f.rect.x).min(f.rect.w - 1.0), f.rect.h / 2.0))
             };
-            let (lx, ly) = f.local(x, y).or_else(below)?;
+            // The windows of Alt+Tab are outside the glass that names them.
+            let card = || Some((x - f.rect.x, y - f.rect.y)).filter(|p| f.what == What::Switcher && f.page.hit(p.0, p.1).is_some());
+            let (lx, ly) = f.local(x, y).or_else(below).or_else(card)?;
             Some((s, f.page.hit(lx, ly)))
         })
     }
@@ -970,10 +1100,23 @@ impl Overlay {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self
+            .bar
+            .iter_mut()
+            .map(|b| &mut b.1)
+            .chain(self.cards.iter_mut().map(|c| &mut c.1))
+            .chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten())
+        {
             soon(s.tick(now));
         }
         soon(self.pour(now));
+        if let Some(r) = &mut self.reel {
+            let t = r.tick(now);
+            if t.is_none() && r.leaving() {
+                self.reel = None;
+            }
+            soon(t);
+        }
         self.leaving.retain_mut(|(s, c)| {
             let t = s.tick(now);
             soon(t);
@@ -1021,6 +1164,7 @@ impl Overlay {
 
 impl Drop for Overlay {
     fn drop(&mut self) {
+        self.reel = None;
         self.thumbs.clear();
         self.strip = None;
         crate::uia::forget(self.input);

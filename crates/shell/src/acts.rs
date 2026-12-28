@@ -5,6 +5,7 @@ use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
+use smooth_core::config::Agents;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
@@ -222,9 +223,31 @@ impl App {
                 }
             }
             Act::NoteDismiss(id) => self.dismiss(id),
+            Act::CardOpen(card) => {
+                let note = self.st.stack.card(card).cloned();
+                let session = self.st.stack.sessions.get(&card).cloned();
+                self.drop_card(card);
+                if let Some(s) = session {
+                    if self.go_to(&s.host, &s.pids, at) {
+                        return;
+                    }
+                }
+                match note {
+                    Some(notify::Note { link: Some(l), .. }) => self.act(Act::Url(l), at),
+                    Some(n) if !n.aumid.is_empty() => self.show(&self.st.sender(&n)),
+                    _ => {}
+                }
+            }
+            Act::CardDismiss(card) => self.drop_card(card),
+            Act::CardsSpread => {
+                self.st.stack.open = true;
+                self.st.stack.until = Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds.max(4) as u64);
+                self.dirty |= topic::NOTES;
+            }
             Act::NotesClear => {
                 self.to.notes(notify::Cmd::Clear);
                 self.st.notes.clear();
+                self.st.stack.keep(|_| false);
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
             }
@@ -399,6 +422,27 @@ impl App {
                 self.st.claude_ready = crate::install::claude_ready();
                 self.dirty |= topic::VIEW | topic::LIMITS;
             }
+            Act::ClaudeNews(which) => {
+                let on = which != Agents::Off;
+                let done = match (on, self.st.claude_hooked) {
+                    (true, false) => crate::install::claude_hook(),
+                    (false, _) => crate::install::claude_unhook(),
+                    _ => Ok(()),
+                };
+                if let Err(e) = &done {
+                    self.say(tr("That did not work"), e);
+                }
+                self.st.claude_hooked = crate::install::claude_hooked();
+                if done.is_ok() {
+                    self.set(|c| c.alerts.claude = which);
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::ClaudeGo(id) => {
+                if let Some(s) = self.st.sessions.iter().find(|s| s.id == id).cloned() {
+                    self.go_to(&s.host, &s.pids, at);
+                }
+            }
             Act::LookForUpdate => self.look_for_update(),
             Act::Update => {
                 if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
@@ -458,6 +502,18 @@ impl App {
         }
     }
     /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.
+    /// Bring up a session of Claude Code: the conversation itself in the Claude app, or else the window it is in.
+    fn go_to(&mut self, host: &str, pids: &[u32], at: At) -> bool {
+        if let Some(l) = smooth_core::claude::link(host) {
+            wins::let_forward();
+            self.act(Act::Url(l), at);
+            return true;
+        }
+        let Some(h) = self.window_of(pids) else { return false };
+        self.close(false);
+        wins::activate(h);
+        true
+    }
     fn show(&mut self, id: &str) {
         // On whatever screen it is.
         let all: Vec<isize> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| w.hwnd).collect();
@@ -484,10 +540,18 @@ impl App {
             self.close(true);
         }
     }
+    /// Take a card off the stack, and its message out of the list.
+    pub fn drop_card(&mut self, card: u32) {
+        let Some(id) = self.st.stack.card(card).map(|n| n.id) else { return };
+        self.st.stack.cards.retain(|c| c.0 != card);
+        self.st.stack.keep(|_| true);
+        self.dismiss(id);
+    }
     fn dismiss(&mut self, id: u32) {
         if id != 0 {
             self.to.notes(notify::Cmd::Remove(id));
             self.st.notes.retain(|n| n.id != id);
+            self.st.stack.keep(|n| n.id != id);
         }
         if self.st.toast.as_ref().is_some_and(|t| t.note.id == id) {
             self.st.toast = None;

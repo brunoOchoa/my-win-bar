@@ -30,7 +30,13 @@ Feche e abra o Terminal. Baixe o repositório com `git clone`, abra a pasta no C
    `views::radius` e as medidas da barra no começo de `views/bar.rs`. Ficou de fora a fonte do protótipo (`design/prototipo/fonts`).
 2. ~~As partes da barra grudam e se soltam ao arrastar.~~ Feito: `Cling` em `crates/goo`, `Pool` em `crates/compose/src/goo.rs` e `stick`/`pour` em
    `crates/shell/src/overlay.rs`. É o único lugar em que o programa redesenha quadros, e só enquanto se arrasta.
-3. Pilha de avisos, capa da música e faixa de luz do tema. (Os filtros da busca estão prontos: `Scope` em `core::search`, `Bud` em `goo`, `Buds` em `compose`.)
+3. Capa da música e faixa de luz do tema. (A pilha de avisos está pronta: `core::stack`, `Stack` em `state.rs` e `pile` em `overlay.rs`. O Alt+Tab em
+   carrossel também: `views/switcher.rs` e `crates/compose/src/reel.rs`. Temas: `Skin` em `crates/shapes/src/color.rs`. Os filtros da busca estão prontos: `Scope` em `core::search`, `Bud` em `goo`, `Buds` em `compose`.)
 4. Navegador de arquivos com bandeja.
 5. Respostas rápidas do Teams e do WhatsApp. Ainda não se sabe se dá para responder pelos avisos do Windows; é o primeiro ponto a investigar.
-6. Nome próprio, ícone e atualizações pelo nosso repositório.
+6. Integração com o Claude Code, pedida pelo dono do projeto: além dos limites, avisos das sessões, interações e visualizações.
+   Prontos: os limites (`usage::claude` e `claude_app`; a linha de status só roda no Claude Code do terminal) e os **avisos das sessões** na pilha
+   (`core::claude`, `claude_hook` e `claude_told` em `install.rs`, `session` em `app.rs`), ligados em Ajustes > Avisos > Claude Code.
+   Pronta também a **lista das sessões abertas**, no painel dos limites de IA (`sessions` em `views/widgets.rs` e `jobs.rs`, `Session` em `core::claude`).
+   Faltam as interações, como responder e permitir pela barra.
+7. Nome próprio, ícone e atualizações pelo nosso repositório.

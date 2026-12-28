@@ -216,7 +216,7 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Look => {
             l.section(tr("Glass"));
-            l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
+            l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Smoked") => Theme::Dark, tr("Black") => Theme::Black, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
             l.pick(
                 tr("Background"),
                 tr("Live blurs what is behind; wallpaper costs less"),
@@ -324,7 +324,7 @@ fn rows(l: &mut List, p: Page) {
         Page::Alerts => {
             l.section(tr("Notifications"));
             l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
-            l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
+            l.toggle(tr("Show when they arrive"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
             l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
@@ -334,6 +334,10 @@ fn rows(l: &mut List, p: Page) {
                 if st.found.t3.is_some() { tr("The pill tells, a click opens the thread") } else { tr("T3 Code is not on this computer") },
                 picks!(cfg.alerts.agents, alerts.agents; tr("Off") => Agents::Off, tr("When needed") => Agents::Needed, tr("Also when done") => Agents::All),
             );
+            l.section("Claude Code");
+            let now = if st.claude_hooked { cfg.alerts.claude } else { Agents::Off };
+            let ways = [(tr("Off"), Agents::Off), (tr("When needed"), Agents::Needed), (tr("Also when done"), Agents::All)];
+            l.choose(tr("Sessions"), tr("A card tells, a click goes to its window"), &ways.map(|(n, a)| (n.to_string(), now == a, Act::ClaudeNews(a))));
             l.section(tr("From other programs"));
             for id in &cfg.alerts.muted {
                 let k = id.clone();
@@ -390,7 +394,7 @@ fn rows(l: &mut List, p: Page) {
                 }
             }
             let (now, sub) = match (cfg.ai.claude, st.claude_ready, st.found.claude) {
-                (true, true, _) => (Claude::Code, tr("Connected: limits update while you use it")),
+                (true, true, _) => (Claude::Code, tr("Connected: limits update while you use it in a terminal")),
                 (true, _, true) => (Claude::App, tr("Claude Code also tells when limits start over")),
                 (false, _, true) => (Claude::Off, tr("Nothing is read")),
                 _ => (Claude::Off, tr("Reads your limits from Claude Code, never your account")),

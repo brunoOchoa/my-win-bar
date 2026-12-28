@@ -44,6 +44,8 @@ pub enum What {
     Carried(isize),
     Menu(Menu),
     Tip(String),
+    /// A message on the stack, and whether it can be read or lies below another.
+    Note(u32, bool),
     Settings(Page),
     Welcome(u8),
 }
@@ -193,6 +195,11 @@ pub enum Act {
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
+    /// The same for a card on the stack, by its own number.
+    CardOpen(u32),
+    CardDismiss(u32),
+    /// Spread the stack out.
+    CardsSpread,
     /// Show a thread of T3 Code.
     Agent(String),
     NoteDismiss(u32),
@@ -228,6 +235,10 @@ pub enum Act {
     Set(Change),
     Autostart(bool),
     Claude(Claude),
+    /// Which news of its sessions to tell. Writes the hooks, or takes them out.
+    ClaudeNews(smooth_core::config::Agents),
+    /// Go to one of its sessions.
+    ClaudeGo(String),
     /// Ask for a new version now.
     LookForUpdate,
     Update,
@@ -277,6 +288,49 @@ pub struct Toast {
     pub until: Instant,
     /// Where a click leads.
     pub to: To,
+}
+/// The messages that have just come, on one screen.
+#[derive(Clone, Debug)]
+pub struct Stack {
+    /// The newest first, each with a number of its own: not every message has one.
+    pub cards: Vec<(u32, os::notify::Note)>,
+    pub open: bool,
+    pub until: Instant,
+    pub monitor: isize,
+    /// The cards that are about a session of Claude Code.
+    pub sessions: HashMap<u32, smooth_core::claude::News>,
+    last: u32,
+}
+impl Stack {
+    fn new() -> Stack {
+        Stack { cards: vec![], open: false, until: Instant::now(), monitor: 0, sessions: Default::default(), last: 0 }
+    }
+    pub fn put(&mut self, n: os::notify::Note, until: Instant) -> u32 {
+        self.last += 1;
+        self.cards.insert(0, (self.last, n));
+        self.cards.truncate(smooth_core::stack::MOST);
+        self.until = until;
+        self.tidy();
+        self.last
+    }
+    /// The session has something else to say, or nothing any more.
+    pub fn forget(&mut self, session: &str) {
+        let of = &self.sessions;
+        self.cards.retain(|c| of.get(&c.0).is_none_or(|n| n.session != session));
+        self.tidy();
+    }
+    fn tidy(&mut self) {
+        self.open &= !self.cards.is_empty();
+        let cards = &self.cards;
+        self.sessions.retain(|id, _| cards.iter().any(|c| c.0 == *id));
+    }
+    pub fn card(&self, id: u32) -> Option<&os::notify::Note> {
+        self.cards.iter().find(|c| c.0 == id).map(|c| &c.1)
+    }
+    pub fn keep(&mut self, f: impl Fn(&os::notify::Note) -> bool) {
+        self.cards.retain(|c| f(&c.1));
+        self.tidy();
+    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum To {
@@ -395,6 +449,7 @@ pub struct State {
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
     pub toast: Option<Toast>,
+    pub stack: Stack,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
@@ -410,6 +465,8 @@ pub struct State {
     pub stash: Stash,
     pub screen: ScreenTime,
     pub accounts: Vec<Plan>,
+    /// The open sessions of Claude Code, as long as somebody looks at them.
+    pub sessions: Vec<smooth_core::claude::Session>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
     pub update: Update,
@@ -438,6 +495,8 @@ pub struct State {
     pub screen_day: i64,
     pub wifi_ask: Option<String>,
     pub switch: Vec<isize>,
+    /// How large they are, in units of the interface.
+    pub shots: HashMap<isize, (f32, f32)>,
     pub monitor: isize,
     /// The main one of the screens with a bar.
     pub main: isize,
@@ -446,6 +505,8 @@ pub struct State {
     /// All the screens, with their names. The main one comes first.
     pub displays: Vec<(os::util::Named, os::util::Monitor)>,
     pub claude_ready: bool,
+    /// Its hooks are there and lead to this copy.
+    pub claude_hooked: bool,
     pub autostart: bool,
 }
 
@@ -454,7 +515,7 @@ impl State {
         let accent = smooth_core::color::AMBER;
         let now = os::util::local_now();
         State {
-            pal: Palette::new(true, accent, cfg.look.tint),
+            pal: Palette::new(smooth_core::color::Skin::Smoke, accent, cfg.look.tint),
             cfg,
             look,
             accent,
@@ -492,6 +553,7 @@ impl State {
             notes: vec![],
             notes_denied: false,
             toast: None,
+            stack: Stack::new(),
             code: None,
             shot: None,
             volume_until: None,
@@ -504,6 +566,7 @@ impl State {
             stash: Default::default(),
             screen: Default::default(),
             accounts: vec![],
+            sessions: vec![],
             found: Default::default(),
             github: vec![],
             update: Update::default(),
@@ -526,11 +589,13 @@ impl State {
             screen_day: 0,
             wifi_ask: None,
             switch: vec![],
+            shots: Default::default(),
             monitor: 0,
             main: 0,
             bars: 1,
             displays: vec![],
             claude_ready: false,
+            claude_hooked: false,
             autostart: false,
         }
     }

@@ -3,6 +3,7 @@ use smooth_shapes::{rect, Rect};
 use std::ffi::c_void;
 use windows::core::*;
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Direct2D::ID2D1Device;
 use windows::Win32::Graphics::DirectComposition::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::System::LibraryLoader::*;
@@ -12,30 +13,31 @@ type Shared = unsafe extern "system" fn(HWND, HWND, u32, *const DWM_THUMBNAIL_PR
 
 /// Not in the documentation, but what the system's own window switcher is made of. Without it
 /// the pictures still work, only their corners are square.
-fn shared() -> Option<Shared> {
+pub(crate) fn shared() -> Option<Shared> {
     unsafe {
         let f = GetProcAddress(GetModuleHandleW(w!("dwmapi.dll")).ok()?, PCSTR(147 as _))?;
         Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, Shared>(f))
     }
 }
 
-struct Tree {
-    dev: IDCompositionDesktopDevice,
-    host: IDCompositionVisual2,
+pub(crate) struct Tree {
+    pub dev: IDCompositionDesktopDevice,
+    pub host: IDCompositionVisual2,
     _target: IDCompositionTarget,
 }
 
 impl Tree {
-    fn new(win: HWND) -> Option<Tree> {
+    /// `paints`: what surfaces of its own are painted with, if there are to be any.
+    pub fn on(win: HWND, paints: Option<&ID2D1Device>) -> Result<Tree> {
         unsafe {
-            (|| -> Result<Tree> {
-                let dev: IDCompositionDesktopDevice = DCompositionCreateDevice2(None)?;
-                let _target = dev.CreateTargetForHwnd(win, true)?;
-                let host = dev.CreateVisual()?;
-                _target.SetRoot(&host)?;
-                Ok(Tree { dev, host, _target })
-            })()
-            .ok()
+            let dev: IDCompositionDesktopDevice = match paints {
+                Some(d) => DCompositionCreateDevice2(d)?,
+                None => DCompositionCreateDevice2(None)?,
+            };
+            let _target = dev.CreateTargetForHwnd(win, true)?;
+            let host = dev.CreateVisual()?;
+            _target.SetRoot(&host)?;
+            Ok(Tree { dev, host, _target })
         }
     }
     fn valid(&self) -> bool {
@@ -104,7 +106,7 @@ impl Thumbs {
             self.tree = None;
         }
         if self.tree.is_none() {
-            self.tree = Tree::new(self.win);
+            self.tree = Tree::on(self.win, None).ok();
         }
         self.tree.as_ref()
     }

@@ -121,6 +121,16 @@ pub fn readable(mut out: Color) -> Color {
 /// The amber of the smoked look, used until another accent is chosen.
 pub const AMBER: Color = rgb(0xffab3d);
 
+/// What the glass is made of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Skin {
+    /// Dark, warm and clear.
+    Smoke,
+    /// Black and almost opaque, with a hairline for an edge.
+    Black,
+    Light,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
     pub dark: bool,
@@ -150,12 +160,38 @@ pub struct Palette {
 }
 
 impl Palette {
-    pub fn new(dark: bool, accent: Color, strength: f32) -> Self {
+    pub fn new(skin: Skin, accent: Color, strength: f32) -> Self {
         let (h, s, _) = accent.hsl();
         let strength = strength.clamp(0.3, 0.95);
         // Nearly black, with a trace of the accent.
         let ink = Color::from_hsl(h, s, 0.06);
         let on_accent = if accent.contrast(ink) >= accent.contrast(Color::WHITE) { ink } else { Color::WHITE };
+        if skin == Skin::Black {
+            // The wallpaper is hardly more than a hint here, however clear the glass is set.
+            let ink = rgb(0x0b0b0d).alpha((0.8 + strength * 0.16).min(0.97));
+            let edge = Color::WHITE.alpha(0.12);
+            return Self {
+                dark: true,
+                text: rgb(0xf5f5f7),
+                dim: rgb(0xa6a6ad),
+                faint: rgb(0xa6a6ad).alpha(0.66),
+                card: Color::WHITE.alpha(0.06),
+                track: Color::WHITE.alpha(0.14),
+                well: Color::WHITE.alpha(0.07),
+                raised: Color::WHITE.alpha(0.16),
+                glow: Color::WHITE.alpha(0.09),
+                line: Color::WHITE.alpha(0.09),
+                accent,
+                on_accent,
+                tint: [(0.0, ink), (0.45, ink), (1.0, ink)],
+                solid: rgb(0x0d0d0f),
+                rim: [(0.0, edge), (0.35, edge), (0.65, edge), (1.0, edge)],
+                good: rgb(0x4ade80),
+                warn: rgb(0xff7f50),
+                bad: rgb(0xff4f64),
+            };
+        }
+        let dark = skin == Skin::Smoke;
         // The glass is smoked and warm whatever the accent is.
         if dark {
             let (base, deep) = (rgb(0x3c342e), rgb(0x141110));
@@ -226,6 +262,7 @@ impl Palette {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const SKINS: [Skin; 3] = [Skin::Smoke, Skin::Black, Skin::Light];
     #[test]
     fn hsl_round_trip() {
         for c in [0x336699, 0xffcc00, 0x10ff80, 0x7f7f7f, 0xd76689] {
@@ -253,9 +290,9 @@ mod tests {
     }
     #[test]
     fn panels_are_denser_than_the_bar_and_never_opaque() {
-        for dark in [true, false] {
+        for skin in SKINS {
             for strength in [0.3, 0.62, 0.95] {
-                let bar = Palette::new(dark, AMBER, strength);
+                let bar = Palette::new(skin, AMBER, strength);
                 for (a, b) in bar.tint.iter().zip(bar.panel().tint) {
                     assert!(b.1.a >= a.1.a && b.1.a <= 0.97);
                 }
@@ -265,10 +302,10 @@ mod tests {
     #[test]
     fn text_is_readable_on_every_accent() {
         for h in (0..360).step_by(15) {
-            for dark in [true, false] {
-                let p = Palette::new(dark, vivid(Color::from_hsl(h as f32, 0.9, 0.4)), 0.7);
+            for skin in SKINS {
+                let p = Palette::new(skin, vivid(Color::from_hsl(h as f32, 0.9, 0.4)), 0.7);
                 assert!(p.text.contrast(p.solid) > 7.0);
-                assert!(p.on_accent.contrast(p.accent) > 3.0, "hue {h} dark {dark}: {}", p.on_accent.contrast(p.accent));
+                assert!(p.on_accent.contrast(p.accent) > 3.0, "hue {h} {skin:?}: {}", p.on_accent.contrast(p.accent));
             }
         }
     }

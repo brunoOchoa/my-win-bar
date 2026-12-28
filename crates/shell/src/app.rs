@@ -1,6 +1,7 @@
 //! The program: one thread that waits, hears what happened, changes the state and repaints
 //! what the change touched. Between events it sleeps.
 use crate::icons::FACE;
+use crate::input::Grab;
 use crate::jobs::{self, Link, Loader, Msg, StatsAsk};
 use crate::overlay::{in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
@@ -10,7 +11,7 @@ use crate::views::topic;
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
-use smooth_core::color::{Color, Palette};
+use smooth_core::color::{Color, Palette, Skin};
 use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
@@ -39,6 +40,8 @@ pub enum Tick {
     Minute,
     Second,
     Stats,
+    /// Look at the sessions of Claude Code again.
+    Sessions,
     /// Something the pill shows has run out.
     Pill,
     Windows,
@@ -143,7 +146,7 @@ impl Services {
 /// How it was started.
 #[derive(Clone, Copy, Default)]
 pub struct Run {
-    /// Beside the Windows taskbar: no keys taken, nothing hidden.
+    /// Beside the Windows taskbar: only Alt+Tab taken, nothing hidden.
     pub trial: bool,
     /// Never take the keyboard; for automatic checks.
     pub hands_off: bool,
@@ -171,14 +174,15 @@ pub struct App {
     used_up: HashMap<(String, String, i64), f32>,
     /// When T3 Code last wrote something.
     agents_at: Option<(u64, std::time::SystemTime)>,
+    /// When sessions of Claude Code last asked for something.
+    asked: HashMap<String, Instant>,
+    heard: jobs::Heard,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
     /// Where it is, on which input window.
     pub pointer: Option<(isize, f32, f32)>,
     /// Where the last event had it, on the desktop.
     pub last: (i32, i32),
-    /// Cursor position when the switcher opened; hover selection waits until it moves.
-    pub switch_cursor: Option<(i32, i32)>,
     /// Parts of a wheel step not used yet.
     pub turned: i32,
     pub grab: crate::input::Grab,
@@ -262,6 +266,9 @@ impl App {
         st.screen = store::load(&file("screen.json"));
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
+        st.claude_hooked = crate::install::claude_hooked();
+        // What nobody was there to hear.
+        let _ = std::fs::remove_dir_all(crate::jobs::claude_news());
         st.autostart = crate::install::autostart();
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
@@ -292,10 +299,11 @@ impl App {
             walls: HashMap::new(),
             used_up: HashMap::new(),
             agents_at: None,
+            asked: HashMap::new(),
+            heard: Default::default(),
             hover: None,
             pointer: None,
             last: (0, 0),
-            switch_cursor: None,
             key_used: false,
             turned: 0,
             grab: crate::input::Grab::None,
@@ -521,7 +529,13 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [
+            Some(self.st.stack.until).filter(|_| !self.st.stack.cards.is_empty()),
+            self.st.volume_until,
+            self.st.toast.as_ref().map(|t| t.until),
+            self.st.code.as_ref().map(|c| c.until),
+            self.st.shot.map(|s| s.until),
+        ];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -580,6 +594,14 @@ impl App {
                 let now = Instant::now();
                 if self.st.toast.as_ref().is_some_and(|t| t.until <= now) {
                     self.st.toast = None;
+                }
+                if !self.st.stack.cards.is_empty() && self.st.stack.until <= now {
+                    // Not from under the pointer.
+                    if matches!(self.hover, Some((_, Slot::Note(_), _))) || matches!(self.grab, Grab::Card(..)) {
+                        self.st.stack.until = now + Duration::from_millis(1500);
+                    } else {
+                        self.st.stack.keep(|_| false);
+                    }
                 }
                 if self.st.code.as_ref().is_some_and(|c| c.until <= now) {
                     self.st.code = None;
@@ -670,6 +692,12 @@ impl App {
                 if !self.st.cfg.feeds.github.is_empty() {
                     jobs::github(&self.link, &self.st.cfg.feeds.github);
                     self.after(Tick::Github, 60 * 60_000);
+                }
+            }
+            Tick::Sessions => {
+                if self.panel() == Some(&What::Widget(Island::Ai)) {
+                    jobs::look_for_sessions(&self.link, &self.heard);
+                    self.after(Tick::Sessions, 2000);
                 }
             }
             Tick::Limits => {
@@ -811,6 +839,7 @@ impl App {
                 self.save();
             }
             Ev::Call(Call::Quit) => self.quit(),
+            Ev::Call(Call::News) => self.sessions(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
             Ev::Drop(h, files, text) => self.dropped(h, files, text),
             Ev::Drag(h, at) => self.dragged(h, at),
@@ -1112,6 +1141,12 @@ impl App {
                 st.github = v;
                 self.dirty |= topic::GITHUB;
             }
+            Msg::Sessions(now) => {
+                if now != st.sessions {
+                    st.sessions = now;
+                    self.dirty |= topic::LIMITS;
+                }
+            }
             Msg::Limits(accounts, found) => {
                 if st.found.codex_since != found.codex_since {
                     // A new account's lower usage is not a reset of the previous plan.
@@ -1179,10 +1214,12 @@ impl App {
         smooth_core::i18n::set_language(smooth_core::i18n::resolve(&cfg.general.language, sys.language));
         smooth_core::i18n::set_typed(&util::typed_languages());
         self.gfx.shared.set_locale(smooth_core::i18n::tag());
-        let dark = match cfg.look.theme {
-            Theme::Dark => true,
-            Theme::Light => false,
-            Theme::Auto => sys.dark,
+        let skin = match cfg.look.theme {
+            Theme::Dark => Skin::Smoke,
+            Theme::Black => Skin::Black,
+            Theme::Light => Skin::Light,
+            Theme::Auto if sys.dark => Skin::Smoke,
+            Theme::Auto => Skin::Light,
         };
         let accent = match cfg.look.accent.as_str() {
             "windows" => sys.accent.map(|c| smooth_core::color::readable(smooth_core::color::rgb(c))),
@@ -1198,7 +1235,7 @@ impl App {
             },
             reduced: !sys.animations,
         };
-        self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        self.st.pal = Palette::new(skin, accent, cfg.look.tint);
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
@@ -1281,7 +1318,7 @@ impl App {
         self.start_over();
     }
     pub fn start_over(&mut self) {
-        (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
+        (self.shown, self.hover, self.pointer, self.focus) = (Shown::default(), None, None, None);
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
         if self.build().is_ok() {
@@ -1319,7 +1356,8 @@ impl App {
         let win_only = !self.run.trial && self.game && g.win_key;
         keys::WIN_ONLY.store(win_only, Relaxed);
         keys::WIN.store(on && g.win_key, Relaxed);
-        let alt_tab = !self.run.trial && g.alt_tab;
+        // Beside the taskbar too: it is nothing the taskbar does, and ends with us.
+        let alt_tab = !self.run.hands_off && g.alt_tab;
         keys::ALT_TAB.store(alt_tab, Relaxed);
         keys::VOLUME.store(on && g.media_keys, Relaxed);
         // The list of Windows does the job when ours has nothing to show.
@@ -1531,7 +1569,7 @@ impl App {
                 revealed: self.revealed == Some(id),
                 used: panel == Some(false) && !shot || panel.is_none() && menu,
                 middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
-                news: pointed || shot || self.news(full),
+                news: pointed || shot || self.news(full) || !full && self.st.stack.monitor == id && !self.st.stack.cards.is_empty(),
             });
             if s.side != side {
                 let from = self.along(&self.screens[n]);
@@ -1664,9 +1702,6 @@ impl App {
         self.st.monitor = monitor;
         self.focus = None;
         self.set_field(None);
-        if fresh {
-            self.switch_cursor = matches!(what, What::Switcher).then(|| self.pointer());
-        }
         if fresh || was {
             self.prepare(&what);
         }
@@ -1684,7 +1719,6 @@ impl App {
                 }
                 if switcher && wins::foreground() == h {
                     win::release_cursor();
-                    self.switch_cursor = Some(self.pointer());
                 }
             }
         }
@@ -1733,7 +1767,13 @@ impl App {
             }
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
-            What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
+            What::Widget(Island::Ai) => {
+                self.after(Tick::Limits, 0);
+                // Right away, so that the panel has its size from the start.
+                self.st.sessions = jobs::sessions(&self.heard);
+                self.heard.retain(|id, _| self.st.sessions.iter().any(|s| s.id == *id));
+                self.after(Tick::Sessions, 2000);
+            }
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
                 self.screen_time();
@@ -1749,6 +1789,7 @@ impl App {
                 }
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
+                self.st.claude_hooked = crate::install::claude_hooked();
             }
             _ => {}
         }
@@ -1771,7 +1812,6 @@ impl App {
         let _ = self.to.audio.send(audio::Cmd::Watch(false));
         self.focus = None;
         self.soft = false;
-        self.switch_cursor = None;
         self.dirty |= topic::VIEW;
         self.later(Tick::Trim, 5000);
         let mine = wins::foreground();
@@ -1832,6 +1872,8 @@ impl App {
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
                 self.st.notes = v;
+                let notes = &self.st.notes;
+                self.st.stack.keep(|c| c.id == 0 || notes.iter().any(|n| n.id == c.id));
                 // Pictures of people go when their messages do.
                 let notes = &self.st.notes;
                 self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
@@ -1846,7 +1888,7 @@ impl App {
     pub fn quiet(&self) -> bool {
         self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())
     }
-    /// Let the pill say something.
+    /// A message has come: it goes on the stack next to the pill.
     pub fn toast(&mut self, n: notify::Note) {
         // The same thing said twice: by a program and by the phone, or as a balloon that Windows
         // turns into a notification.
@@ -1860,7 +1902,6 @@ impl App {
         if self.st.cfg.alerts.agents != Agents::Off && self.st.t3().is_some_and(|a| a.id == self.st.sender(&n)) {
             return;
         }
-        let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
         if self.st.cfg.alerts.codes {
             if let Some(d) = smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
                 let from = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
@@ -1871,8 +1912,7 @@ impl App {
             }
         }
         if self.st.cfg.alerts.in_pill && !self.quiet() {
-            self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
-            self.dirty |= topic::NOTES;
+            self.stack(n, self.st.cfg.alerts.seconds);
         }
     }
     /// A message of our own.
@@ -2015,6 +2055,71 @@ impl App {
         if let Some(t) = &mut self.st.toast {
             (t.note.app, t.note.aumid, t.to) = ("T3 Code".into(), app, To::Thread(a.id));
         }
+    }
+    /// Sessions of Claude Code have left a word each.
+    fn sessions(&mut self) {
+        let Ok(dir) = std::fs::read_dir(crate::jobs::claude_news()) else { return };
+        let mut files: Vec<_> = dir.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
+        files.sort();
+        for f in files {
+            let news = std::fs::read_to_string(&f).ok().and_then(|t| smooth_core::claude::News::from_json(&t));
+            let _ = std::fs::remove_file(f);
+            if let Some(n) = news {
+                self.session(n);
+            }
+        }
+        self.after(Tick::Sessions, 0);
+    }
+    fn session(&mut self, n: smooth_core::claude::News) {
+        self.dirty |= topic::NOTES;
+        // It asks and a moment later says that it waits for permission: that is the same thing.
+        if n.phase == Phase::Approval && self.asked.get(&n.session).is_some_and(|t| t.elapsed() < Duration::from_secs(15)) {
+            return;
+        }
+        self.asked.retain(|s, t| *s != n.session && t.elapsed() < Duration::from_secs(15));
+        if n.phase.waits() {
+            self.asked.insert(n.session.clone(), Instant::now());
+        }
+        self.heard.insert(n.session.clone(), (n.clone(), util::now()));
+        // Whatever it said before is over.
+        self.st.stack.forget(&n.session);
+        let looking = self.window_of(&n.pids).is_some_and(|h| h == wins::foreground());
+        if !n.phase.wanted(self.st.cfg.alerts.claude) || looking || self.quiet() || !self.st.cfg.alerts.in_pill {
+            return;
+        }
+        // The folder is the title already when nobody has given it a name.
+        let what = if n.text.is_empty() && !n.name.is_empty() { &n.project } else { &n.text };
+        let body = [crate::views::bar::doing(n.phase), what].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
+        let note = notify::Note {
+            id: 0,
+            app: "Claude Code".into(),
+            aumid: self.st.apps.iter().find(|a| a.name == "Claude").map_or(String::new(), |a| a.id.clone()),
+            title: if n.name.is_empty() { n.project.clone() } else { n.name.clone() },
+            body,
+            at: util::now(),
+            face: None,
+            link: None,
+        };
+        // Whoever waits may wait a little longer to be seen.
+        let secs = if n.phase.waits() { self.st.cfg.alerts.seconds.max(30) } else { self.st.cfg.alerts.seconds };
+        crate::uia::announce(self, &format!("{} {}", note.title, note.body));
+        let card = self.stack(note, secs);
+        self.st.stack.sessions.insert(card, n);
+    }
+    /// The window a session of Claude Code is in: that of the nearest program that has one.
+    pub fn window_of(&self, pids: &[u32]) -> Option<isize> {
+        pids.iter().find_map(|p| self.st.wins.iter().find(|w| w.pid == *p)).map(|w| w.hwnd)
+    }
+    /// Put a message on the stack.
+    fn stack(&mut self, n: notify::Note, secs: u32) -> u32 {
+        let mut until = Instant::now() + Duration::from_secs(secs as u64);
+        if self.st.stack.cards.is_empty() {
+            self.st.stack.monitor = self.here();
+        } else {
+            until = until.max(self.st.stack.until);
+        }
+        self.dirty |= topic::NOTES;
+        self.st.stack.put(n, until)
     }
     // New versions.
 
