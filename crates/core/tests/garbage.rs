@@ -81,6 +81,18 @@ fn releases() {
 }
 
 #[test]
+fn conversations() {
+    let line = r#"{"type":"assistant","timestamp":"2026-12-28T10:00:00.000Z","message":{"content":[{"type":"tool_use","id":"a","name":"Bash","input":{"command":"cd x && git commit -m 'a \\"b' <<'E' | cat\nE\n# é"}}]}}"#;
+    let end = r#"{"type":"user","timestamp":"2026-12-28T10:00:09.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":"[main 6a5bfe8] é","is_error":false}]}}"#;
+    feed(&[line, end], |t| {
+        let mut all = smooth_core::trail::Trail::default();
+        all.read(line);
+        all.read(t);
+        all.read(end);
+        let _ = (all.now(1_782_290_000), all.at());
+    });
+}
+#[test]
 fn plan_limits() {
     let look = |p: usage::Plan| {
         for w in &p.windows {

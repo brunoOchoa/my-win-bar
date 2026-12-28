@@ -7,6 +7,7 @@ pub mod menu;
 pub mod quick;
 pub mod settings;
 pub mod start;
+pub mod steps;
 pub mod switcher;
 pub mod update;
 pub mod welcome;
@@ -147,6 +148,8 @@ pub fn key(st: &State, w: &What) -> Key {
             },
             String::new(),
         ),
+        // The words change, the time next to them only counts.
+        What::Island(I::Ai) => (format!("ai{:?}", steps::line(st).map(|l| (l.words, l.tone))), String::new()),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),

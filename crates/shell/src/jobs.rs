@@ -30,6 +30,8 @@ pub enum Msg {
     /// So many bytes of memory have become free.
     Freed(u64),
     Sessions(Vec<smooth_core::claude::Session>, Vec<String>),
+    /// What they have done, those of whom something new is known.
+    Trails(Vec<(String, smooth_core::trail::Trail)>),
     Key(os::keys::Key),
     Track(Option<os::media::Track>),
     Players(Vec<os::media::Player>),
@@ -503,6 +505,59 @@ pub fn look_for_sessions(link: &Link, heard: &Heard) {
         let over = answered(&heard);
         link.send(Msg::Sessions(sessions(&heard), over));
     });
+}
+/// Read on where the last look at these conversations ended.
+pub fn look_at_trails(link: &Link, of: Vec<(String, String)>) {
+    use smooth_core::trail::Trail;
+    /// A conversation, how far it has been read, and what is known of it.
+    type Known = HashMap<String, (PathBuf, u64, Trail)>;
+    static KNOWN: std::sync::Mutex<Option<Known>> = std::sync::Mutex::new(None);
+    let link = link.clone();
+    thread("trails", move || {
+        let Ok(mut known) = KNOWN.lock() else { return };
+        let known = known.get_or_insert_default();
+        known.retain(|id, _| of.iter().any(|o| o.0 == *id));
+        let mut new = vec![];
+        for (id, told) in of {
+            if !known.contains_key(&id) {
+                let path = Some(PathBuf::from(told)).filter(|p| p.is_file()).or_else(|| crate::install::claude_conversation(&id));
+                let Some(path) = path else { continue };
+                known.insert(id.clone(), (path, u64::MAX, Trail::default()));
+            }
+            let Some((path, at, trail)) = known.get_mut(&id) else { continue };
+            if read_on(path, at).is_some_and(|text| {
+                !text.is_empty() && {
+                    trail.read(&text);
+                    true
+                }
+            }) {
+                new.push((id, trail.clone()));
+            }
+        }
+        if !new.is_empty() {
+            link.send(Msg::Trails(new));
+        }
+    });
+}
+/// The whole lines of a file from `at` on, which moves along; at first only the end of it.
+fn read_on(path: &std::path::Path, at: &mut u64) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    /// A turn may be longer. Then it seems to have begun later.
+    const FIRST: u64 = 4 << 20;
+    let long = path.metadata().ok()?.len();
+    if long == *at {
+        return None;
+    }
+    // Somebody may have written it anew.
+    let from = if long < *at { long.saturating_sub(FIRST) } else { *at };
+    let mut f = std::fs::File::open(path).ok()?;
+    f.seek(SeekFrom::Start(from)).ok()?;
+    let mut b = vec![];
+    f.take(long - from).read_to_end(&mut b).ok()?;
+    // The last line may still be on its way.
+    b.truncate(b.iter().rposition(|c| *c == b'\n').map_or(0, |i| i + 1));
+    *at = from + b.len() as u64;
+    Some(String::from_utf8_lossy(&b).into_owned())
 }
 /// What the search for limits came upon.
 #[derive(Clone, Debug, Default, PartialEq)]

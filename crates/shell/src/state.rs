@@ -252,6 +252,8 @@ pub enum Act {
     ClaudeNews(smooth_core::config::Agents),
     /// Go to one of its sessions.
     ClaudeGo(String),
+    /// Show its steps, or no longer.
+    ClaudeSteps(String),
     /// Take it off the list. It goes on as it is.
     ClaudeDrop(String),
     FreeMemory,
@@ -489,6 +491,12 @@ pub struct State {
     pub accounts: Vec<Plan>,
     /// The open sessions of Claude Code. Up to date while somebody looks at them or one of them waits.
     pub sessions: Vec<smooth_core::claude::Session>,
+    /// What each of them does, step by step. Up to date while one is at work.
+    pub trails: HashMap<String, smooth_core::trail::Trail>,
+    /// Something the bar says about them for a moment, and until when.
+    pub flash: Option<(crate::views::steps::Line, Instant)>,
+    /// The session whose steps are listed.
+    pub unfolded: Option<String>,
     /// The news that opened the panel by itself. Then the panel shows nothing else.
     pub told: Option<smooth_core::claude::News>,
     /// What has been chosen of the questions of a session.
@@ -602,6 +610,9 @@ impl State {
             screen: Default::default(),
             accounts: vec![],
             sessions: vec![],
+            trails: HashMap::new(),
+            flash: None,
+            unfolded: None,
             told: None,
             picks: None,
             freed: None,
@@ -756,6 +767,10 @@ impl State {
     /// The sessions of Claude Code that wait for the user, if they are to be told about.
     pub fn claude_waits(&self) -> impl Iterator<Item = &smooth_core::claude::Session> {
         self.sessions.iter().filter(|s| s.phase.waits() && self.cfg.alerts.claude != Agents::Off)
+    }
+    /// Whether one of them is at work.
+    pub fn claude_works(&self) -> bool {
+        self.sessions.iter().any(|s| s.phase == Phase::Working)
     }
     /// The agents that wait for the user, or else those at work, if that is of interest.
     pub fn busy_agents(&self) -> Vec<&Agent> {

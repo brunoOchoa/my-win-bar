@@ -346,7 +346,7 @@ fn sessions_height(st: &State) -> f32 {
 }
 const CONTEXT: f32 = 20.0;
 fn session_height(st: &State, s: &Session) -> f32 {
-    SESSION + if s.context.is_some() { CONTEXT } else { 0.0 } + s.ask.as_ref().map_or(0.0, |a| GAP + super::ask_height(st, a, INSIDE) + INSET - BELOW)
+    SESSION + super::steps::height(st, s) + if s.context.is_some() { CONTEXT } else { 0.0 } + s.ask.as_ref().map_or(0.0, |a| GAP + super::ask_height(st, a, INSIDE) + INSET - BELOW)
 }
 /// 313k, 1.2M.
 fn tokens(n: u64) -> String {
@@ -510,14 +510,18 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
             &s.text
         };
         let below = if more.is_empty() { what.to_string() } else { format!("{what} · {more}") };
-        ui.spot(r, &format!("{}: {below}", s.title()), 18.0, Act::ClaudeGo(s.id.clone()));
+        let act = if super::steps::has(st, s) { Act::ClaudeSteps(s.id.clone()) } else { Act::ClaudeGo(s.id.clone()) };
+        ui.spot(r, &format!("{}: {below}", s.title()), 18.0, act);
         ui.p.circle(r.x + 19.0, r.y + ABOVE + 10.0, 4.5, col);
         let top = r.h - s.ask.as_ref().map_or(0.0, |w| GAP + super::ask_height(st, w, INSIDE) + INSET - BELOW);
         // Everything ends before the button, so that nothing runs into it.
         // One that waits stays until it has its answer. For the others there is a way off the list, above or beside the button.
+        let steps = super::steps::height(st, s);
         let (drops, pair) = (!s.phase.waits(), BUTTON * 2.0 + GAP / 2.0);
-        let above = drops && top >= pair + ABOVE * 2.0;
-        let go = rect(r.right() - INSET - BUTTON, r.y + if above { (top + pair) / 2.0 - BUTTON } else { (top - BUTTON) / 2.0 }, BUTTON, BUTTON);
+        // With its steps open, the buttons stay where they were.
+        let side = top - steps;
+        let above = drops && side >= pair + ABOVE * 2.0;
+        let go = rect(r.right() - INSET - BUTTON, r.y + if above { (side + pair) / 2.0 - BUTTON } else { (side - BUTTON) / 2.0 }, BUTTON, BUTTON);
         let off = if above { go.offset(0.0, -BUTTON - GAP / 2.0) } else { go.offset(-BUTTON - GAP / 2.0, 0.0) };
         let mut q = rect(r.x + INSET + 20.0, r.y + ABOVE, if drops { off.x } else { go.x } - INSET - r.x - INSET - 20.0, top - ABOVE - BELOW);
         let mut t = q.cut_top(20.0);
@@ -536,7 +540,12 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
         t.cut_right(8.0);
         ui.text(s.title(), t, 13.0, 600, c.text);
         let l = q.cut_top(18.0);
-        ui.text(&below, l, 12.0, 400, if s.phase.waits() { c.text } else { c.dim });
+        if !super::steps::at_work(ui, l, s) {
+            ui.text(&below, l, 12.0, 400, if s.phase.waits() { c.text } else { c.dim });
+        }
+        if steps > 0.0 {
+            super::steps::list(ui, q.cut_top(steps), s);
+        }
         if let Some(v) = s.context {
             let mut l = q.cut_top(CONTEXT);
             l.cut_top(2.0);

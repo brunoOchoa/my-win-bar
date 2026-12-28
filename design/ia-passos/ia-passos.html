@@ -1,0 +1,74 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Os passos da IA na barra</title>
+<style>
+*{box-sizing:border-box;margin:0}
+body{font:13px Inter,"Segoe UI Variable Text","Segoe UI",sans-serif;color:#fff;background:#120a26;-webkit-font-smoothing:antialiased}
+.fundo{background:radial-gradient(60% 90% at 85% 100%,#c23a6e 0,#0000 62%),radial-gradient(55% 80% at 12% 90%,#4a1fb0 0,#0000 66%),#1a0b2c}
+.v{background:#170d1fb8;border:1px solid #ffffff3a}
+.ilha{height:40px;border-radius:20px;display:inline-flex;align-items:center;gap:9px;padding:0 14px 0 8px;font-weight:600;white-space:nowrap;overflow:hidden;transition:width .42s cubic-bezier(.3,1.25,.45,1)}
+.ilha.so{padding:0 14px 0 8px}
+.ilha .t{font-weight:400;color:#dfe3eab0;font-variant-numeric:tabular-nums}
+.ilha .x{display:inline-flex;align-items:center;gap:9px;transition:opacity .18s,transform .3s}
+.ilha .x.some{opacity:0;transform:translateY(7px)}
+.g{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.anel{width:26px;height:26px;flex:none}
+.az{color:#8fb0ff}.vd{color:#5fd896}.lj{color:#ff9a6b}
+.mais{font-size:11px;font-weight:600;background:#ffffff2b;border-radius:9px;height:18px;padding:0 7px;display:inline-flex;align-items:center}
+.barra{display:flex;gap:8px;justify-content:center}
+.p{height:40px;border-radius:20px;display:flex;align-items:center;gap:11px;padding:0 15px;font-weight:600}
+.p s{width:22px;height:22px;border-radius:6px;display:block}
+.folha{width:1500px;padding:48px 56px}
+h1{font-size:30px;font-weight:600;margin-bottom:6px}.sub{color:#cfc8e2;font-size:15px;margin-bottom:30px}
+.lin{display:grid;grid-template-columns:250px 400px 1fr;align-items:center;gap:22px;height:66px;border-top:1px solid #ffffff17}
+.lin b{font-size:15px;font-weight:600}.lin p{font-size:14px;color:#cfc8e2;line-height:1.4}
+.pn{width:460px;border-radius:36px;padding:18px}
+.h{display:flex;align-items:center;height:32px;font-size:15px;font-weight:600}
+.h small{font-size:12.5px;font-weight:400;color:#dfe3ea99;margin-left:8px}
+.ct{border-radius:22px;background:#ffffff14;border:1px solid #ffffff1f;padding:12px 14px;margin-top:8px}
+.r{display:flex;align-items:center;gap:9px;height:24px}.r .d{margin-left:auto;color:#dfe3ea99;font-size:12px;font-variant-numeric:tabular-nums}
+.bt{margin-left:auto;height:28px;border-radius:14px;background:#d97757;color:#1d0f0a;padding:0 13px;display:inline-flex;align-items:center;font-size:12px}
+.pt{width:9px;height:9px;border-radius:5px;background:#7aa2ff;flex:none}
+.pass{font-size:12.5px;color:#dfe3eab8}.pass.ag{color:#fff;font-weight:600}
+.trilho{height:5px;border-radius:3px;background:#ffffff2e;flex:1;overflow:hidden}.trilho i{display:block;height:100%;border-radius:3px;background:#7aa2ff}
+.plano{display:flex;gap:4px;flex:1}.plano i{flex:1;height:5px;border-radius:3px;background:#ffffff2e}.plano i.f{background:#7aa2ff}.plano i.a{background:linear-gradient(90deg,#7aa2ff 45%,#ffffff2e 45%)}
+.duas{display:flex;gap:44px;align-items:flex-start}.duas h2{font-size:17px;font-weight:600;margin-bottom:4px}.duas p{font-size:14px;color:#cfc8e2;margin-bottom:14px;width:460px;line-height:1.45}
+#vivo{height:100vh;min-height:420px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:34px}
+#vivo .palco{zoom:1.5}#vivo p{color:#cfc8e2;font-size:15px}
+@keyframes resp{50%{opacity:.35}}.resp{animation:resp 1.6s infinite}
+</style><body><script>
+const I={lupa:'<circle cx="7" cy="7" r="4.6"/><path d="m10.6 10.6 4 4"/>',ler:'<path d="M3 2.5h7l3 3v9H3zM5.5 8h5M5.5 11h5"/>',lapis:'<path d="m3 13.5.7-3L11 3.2l2.4 2.4-7.3 7.2z"/>',term:'<rect x="1.8" y="2.8" width="13.4" height="11.4" rx="2.4"/><path d="m4.8 6.4 2.2 2.1-2.2 2.1M9 10.8h3"/>',teste:'<path d="M6 2.5h5M7 2.5v4L3.4 13a1.2 1.2 0 0 0 1 1.7h8.2a1.2 1.2 0 0 0 1-1.7L10 6.5v-4"/>',ramo:'<circle cx="4.5" cy="4" r="1.8"/><circle cx="4.5" cy="13" r="1.8"/><circle cx="12.5" cy="6" r="1.8"/><path d="M4.5 5.8v5.4M12.5 7.8c0 2.6-8 1.6-8 3.6"/>',ok:'<path d="m3.2 9 3.6 3.6 7-7.4"/>',mao:'<circle cx="8.5" cy="8.5" r="6.3"/><path d="M8.5 5v4M8.5 11.8v.1"/>',pensa:'<path d="M3.5 8.5h.1M8.5 8.5h.1M13.5 8.5h.1" stroke-width="2.6"/>',sobe:'<path d="M8.5 13.5v-10M4.6 7.2l3.9-3.9 3.9 3.9"/>',rede:'<circle cx="8.5" cy="8.5" r="6.3"/><path d="M2.4 8.5h12.2M8.5 2.2c3.6 3.6 3.6 9 0 12.6-3.6-3.6-3.6-9 0-12.6"/>'}
+const g=(k,c='')=>`<svg class="g ${c}" viewBox="0 0 17 17">${I[k]}</svg>`
+const anel=(p,c='#7aa2ff',v=0)=>`<svg class="anel" viewBox="0 0 26 26"><circle cx="13" cy="13" r="10" fill="none" stroke="#ffffff33" stroke-width="3"/><circle cx="13" cy="13" r="10" fill="none" stroke="${c}" stroke-width="3" stroke-linecap="round" stroke-dasharray="${p*.628} 100" transform="rotate(-90 13 13)"/>${v?`<circle class="resp" cx="13" cy="13" r="3.4" fill="${c}"/>`:''}</svg>`
+const dentro=(e)=>e.so?`<span>${e.p||35}%</span>`:`${g(e.i,e.c||'')}<span class="${e.c||''}">${e.t}</span>${e.d?`<span class="t">${e.d}</span>`:''}${e.m?`<span class="mais">${e.m}</span>`:''}`
+const ilha=e=>`<div class="ilha v">${anel(35,e.c=='lj'?'#ff9a6b':e.c=='vd'?'#5fd896':'#7aa2ff',!e.so&&!e.c)}<span class="x">${dentro(e)}</span></div>`
+const E=[
+ ['Sem nada rodando',{so:1},'Como é hoje: só o anel e o quanto do limite foi usado.'],
+ ['Pesquisando',{i:'rede',t:'Pesquisando na web',d:'0:08'},'A parte cresce uma vez, quando o trabalho começa. O tempo é o do passo.'],
+ ['Editando',{i:'lapis',t:'Editando desk.rs',d:'0:03'},'Só o nome do arquivo. O texto novo entra por baixo do antigo.'],
+ ['Rodando comando',{i:'term',t:'Compilando',d:'1:38'},'Comandos conhecidos viram uma palavra. Os outros: “Rodando comando”.'],
+ ['Commit feito',{i:'ok',t:'Commit salvo',d:'6a5bfe8',c:'vd'},'Aviso curto, de 3 segundos. Também para enviado, testes certos e erro.'],
+ ['Espera por você',{i:'mao',t:'Quer sua permissão',c:'lj'},'Fica até você responder. O clique abre o painel com Permitir e Negar.'],
+ ['Terminou',{i:'ok',t:'Pronto',d:'em 14 min',c:'vd'},'Fica 6 segundos e a parte encolhe de volta para o anel.'],
+ ['Mais de uma sessão',{i:'teste',t:'Testando',d:'0:42',m:'+1'},'Mostra a que mudou por último. Quem espera por você sempre ganha.']]
+const passo=(i,t,d,a)=>`<div class="r pass ${a?'ag':''}">${g(i,a?'az':'')}<span>${t}</span><span class="d">${d}</span></div>`
+const cab=`<div class="h">Limites de IA<small>quanto foi usado</small></div><div class="ct"><div class="r"><b>Sessão</b><span class="d">renova em 4 h</span><b>6%</b></div><div class="r" style="height:12px"><div class="trilho"><i style="width:6%"></i></div></div><div class="r" style="margin-top:4px"><b>Semana</b><span class="d">renova em 4 d 23 h</span><b>35%</b></div><div class="r" style="height:12px"><div class="trilho"><i style="width:35%"></i></div></div></div><div class="h" style="margin-top:8px;font-size:12.5px">Sessões<span class="bt">Abrir o Claude</span></div>`
+const topo=`<div class="r"><span class="pt"></span><b>Testar.cmd e fechar.cmd…</b><span class="d">Opus 5.6 · 6 min</span></div>`
+const ctx=`<div class="r pass"><span>Contexto</span><div class="trilho"><i style="width:86%;background:#ff9a6b"></i></div><span class="d" style="margin:0">86%</span></div>`
+const plano=`<div class="r pass"><span>Passo 3 de 4</span><div class="plano"><i class="f"></i><i class="f"></i><i class="a"></i><i></i></div></div>`
+const fechado=`<div class="pn v">${cab}<div class="ct" style="margin-top:0">${topo}${passo('term','Compilando','1:38',1)}${ctx}</div></div>`
+const aberto=`<div class="pn v">${cab}<div class="ct" style="margin-top:0">${topo}${plano}<div style="height:6px"></div>${passo('term','Compilando','1:38',1)}${passo('lapis','Editou desk.rs e mais 2','0:04')}${passo('teste','Testou: tudo certo','0:51')}${passo('rede','Pesquisou na web','0:09')}${passo('ler','Leu 6 arquivos','0:12')}<div style="height:6px"></div>${ctx}</div></div>`
+const barra=(m)=>`<div class="barra"><div class="p v">${['#7aa2ff','#5b5fc7','#e0523f','#1f7fd1','#25b45a','#d97757'].map(c=>`<s style="background:${c}"></s>`).join('')}</div><div class="p v">Seg 28 <span>18:33</span></div><div class="p v">58% <span style="font-weight:400;opacity:.7">9,3 GB</span></div>${m}</div>`
+const q=new URLSearchParams(location.search).get('foto')
+if(q=='1')document.body.innerHTML=`<div class="folha fundo"><h1>A parte de IA conta o que o Claude está fazendo</h1><div class="sub">Ela cresce quando ele trabalha e volta a ser só o anel quando termina.</div>${E.map(([n,e,d])=>`<div class="lin"><b>${n}</b><div>${ilha(e)}</div><p>${d}</p></div>`).join('')}<div style="margin-top:34px;zoom:1.12">${barra(ilha(E[3][1]))}</div></div>`
+else if(q=='2')document.body.innerHTML=`<div class="folha fundo"><h1>No painel, o cartão da sessão mostra os passos</h1><div class="sub">No lugar de “Trabalhando”, aparece o passo de agora.</div><div class="duas"><div><h2>Normal</h2><p>Uma linha com o passo e o tempo dele.</p>${fechado}</div><div><h2>Com um clique no cartão</h2><p>Os últimos passos, com o tempo de cada um. O plano aparece quando a sessão tem um.</p>${aberto}</div></div></div>`
+else{
+ document.body.innerHTML=`<div id="vivo" class="fundo"><div class="palco">${barra('<div class="ilha v" id="il"></div>')}</div><p>Demonstração: os passos trocam mais rápido do que na vida real.</p></div>`
+ const R=[[{so:1},1800],[{i:'pensa',t:'Pensando',s:0},2200],[{i:'ler',t:'Lendo arquivos',s:0},2200],[{i:'rede',t:'Pesquisando na web',s:0},3200],[{i:'lapis',t:'Editando desk.rs',s:0},2600],[{i:'term',t:'Compilando',s:36},3400],[{i:'teste',t:'Testando',s:12},3000],[{i:'mao',t:'Quer sua permissão',c:'lj'},3000],[{i:'ramo',t:'Fazendo commit',s:0},2000],[{i:'ok',t:'Commit salvo',d:'6a5bfe8',c:'vd'},2600],[{i:'sobe',t:'Enviando ao GitHub',s:0},2400],[{i:'ok',t:'Pronto',d:'em 14 min',c:'vd'},3000]]
+ const il=document.getElementById('il');let n=0,rel
+ const tempo=s=>`${s/60|0}:${String(s%60).padStart(2,'0')}`
+ const mostra=()=>{const [e,ms]=R[n];n=(n+1)%R.length;clearInterval(rel)
+  const novo={...e};if('s' in e)novo.d=tempo(e.s)
+  const x=il.querySelector('.x');x&&x.classList.add('some')
+  setTimeout(()=>{const w=il.offsetWidth;il.style.width='auto';il.innerHTML=ilha(novo).replace(/^<div[^>]*>|<\/div>$/g,'');const a=il.offsetWidth;const y=il.querySelector('.x');y.classList.add('some');il.style.width=w+'px';il.offsetWidth;il.style.width=a+'px';y.classList.remove('some')
+   if('s' in e){let s=e.s;rel=setInterval(()=>{const t=il.querySelector('.t');if(t)t.textContent=tempo(++s)},1000)}},x?150:0)
+  setTimeout(mostra,ms)};mostra()}
+</script>

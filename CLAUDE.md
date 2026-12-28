@@ -53,6 +53,10 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
   linhas `call-started` e `tool_result`, formato não documentado). Comando que não cabe inteiro no cartão não ganha o botão Permitir.
 - Contexto da sessão: os tokens da última resposta, lidos do fim da conversa; o tamanho da janela vem dos hooks e fica em `claude-models.json`.
   A porcentagem conta até onde o Claude resume a conversa sozinho (400 mil nos modelos de 1 milhão), como no aplicativo (`claude::room`).
+- Os passos do Claude na parte de IA ("Compilando 1:38") vêm da própria conversa: `core/src/trail.rs` (com testes) lê só as linhas novas do arquivo
+  (`look_at_trails` em `jobs.rs`), uma vez por segundo e só enquanto uma sessão trabalha (`Tick::Trails`); o desenho e as palavras estão em `views/steps.rs`.
+  A largura não muda de um passo para outro. Vários passos pedidos de uma vez rodam em fila: vale o que tem `call-started`, senão o primeiro. "Commit salvo" e
+  "Testes certos" só aparecem quando o fim do comando prova isso (não com `| tail`). Clicar no cartão abre os passos. Desliga em `ai.steps`.
 - Limites do Claude: a barra roda `claude -p "/usage"`, que não gasta tokens, e lê `~/.claude.json` (`claude_asks` em `jobs.rs`). No Git Bash,
   esse teste à mão precisa de `MSYS_NO_PATHCONV=1`, senão vira uma mensagem de verdade. O programa tem 300 MB e o antivírus lê tudo a cada vez:
   no máximo a cada 5 min com o painel aberto e a cada 30 min sem ele, e nunca se o aplicativo Claude já anotou números novos.

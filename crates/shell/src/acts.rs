@@ -480,6 +480,10 @@ impl App {
             Act::ClaudeAnswer(key, yes) => {
                 self.answer(&key, yes, at);
             }
+            Act::ClaudeSteps(id) => {
+                self.st.unfolded = (self.st.unfolded.as_ref() != Some(&id)).then_some(id);
+                self.dirty |= topic::LIMITS;
+            }
             Act::ClaudeDrop(id) => {
                 self.st.sessions.retain(|s| s.id != id);
                 self.heard.gone.insert(id, smooth_platform::util::now());

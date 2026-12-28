@@ -23,6 +23,7 @@ pub mod store;
 pub mod tasks;
 pub mod tile;
 pub mod toast;
+pub mod trail;
 pub mod tray_menu;
 pub mod usage;
 

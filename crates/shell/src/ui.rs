@@ -82,6 +82,13 @@ pub mod g {
     pub const BOLT: char = '\u{E945}';
     pub const SCREEN: char = '\u{E7F4}';
     pub const PLACE: char = '\u{E707}';
+    pub const PENCIL: char = '\u{E70F}';
+    pub const TERMINAL: char = '\u{E756}';
+    pub const WRENCH: char = '\u{E90F}';
+    pub const TEST: char = '\u{E9D9}';
+    pub const BRANCH: char = '\u{E8AB}';
+    pub const UPLOAD: char = '\u{E898}';
+    pub const IMPORTANT: char = '\u{E783}';
     pub const CAST: char = '\u{EC15}';
     pub const PICKER: char = '\u{EF3C}';
     pub const ACCESS: char = '\u{E776}';

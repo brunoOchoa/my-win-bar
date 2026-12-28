@@ -97,6 +97,20 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "bar-steps" | "bar-news" => {
+            st.sessions.remove(0);
+            if name == "bar-news" {
+                let n = smooth_core::trail::News::Committed("6a5bfe8".into());
+                st.flash = Some((crate::views::steps::news(&n), std::time::Instant::now() + std::time::Duration::from_secs(60)));
+            }
+            return Some(vec![]);
+        }
+        "steps" => {
+            st.unfolded = Some("b".into());
+            st.apps.push(os::apps::App { id: "Claude".into(), name: "Claude".into(), ..Default::default() });
+            st.accounts.truncate(1);
+            What::Widget(Island::Ai)
+        }
         "bar-waits" => {
             st.cfg.alerts.claude = Agents::All;
             return Some(vec![]);
@@ -830,6 +844,7 @@ fn demo(skin: Skin, wall: Option<&str>, accent: Option<Color>) -> State {
         session("c", "Release notes", Phase::Done, "The notes are ready and checked.", 4000),
         session("d", "Opening hours", Phase::Idle, "", 9000),
     ];
+    st.trails = [("b".to_string(), trail(utc))].into();
     st.found = crate::jobs::Found { t3: Some(2), claude: true, ..Default::default() };
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();
     for d in 0..7 {
@@ -841,4 +856,32 @@ fn demo(skin: Skin, wall: Option<&str>, accent: Option<Color>) -> State {
     st.wallpapers = os::wallpaper::choices(12);
     st.towns = vec![];
     st
+}
+/// A turn that has been going on for a while.
+fn trail(utc: i64) -> smooth_core::trail::Trail {
+    let mut t = smooth_core::trail::Trail::default();
+    let line = |id: usize, name: &str, input: &str, ago: i64| {
+        let at = utc - ago;
+        let mut l = format!(r#"{{"type":"assistant","timestamp":{at},"message":{{"content":[{{"type":"tool_use","id":"{id}","name":"{name}","input":{input}}}]}}}}"#);
+        l.push('\n');
+        l
+    };
+    let end = |id: usize, ago: i64| format!("{{\"type\":\"user\",\"timestamp\":{},\"message\":{{\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"{id}\",\"content\":\"\"}}]}}}}\n", utc - ago);
+    let steps = [
+        ("TodoWrite", r#"{"todos":[{"status":"completed"},{"status":"completed"},{"status":"in_progress"},{"status":"pending"}]}"#, 400, 400),
+        ("Grep", "{}", 380, 368),
+        ("WebSearch", "{}", 360, 351),
+        ("Read", r#"{"file_path":"/pier/railing.rs"}"#, 340, 333),
+        ("Bash", r#"{"command":"cargo test"}"#, 330, 279),
+        ("Edit", r#"{"file_path":"/pier/lights.rs"}"#, 120, 118),
+        ("Edit", r#"{"file_path":"/pier/railing.rs"}"#, 117, 101),
+        ("Bash", r#"{"command":"cargo build"}"#, 98, 0),
+    ];
+    for (i, (name, input, from, to)) in steps.into_iter().enumerate() {
+        t.read(&line(i, name, input, from));
+        if to > 0 {
+            t.read(&end(i, to));
+        }
+    }
+    t
 }

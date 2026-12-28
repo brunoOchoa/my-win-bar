@@ -72,7 +72,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
     let sh = ui.p.shared();
     if let Some(whole) = whole(st, i) {
         let a = ui.p.area();
-        if i == Island::Ai && st.claude_waits().next().is_some() {
+        if i == Island::Ai && !st.cfg.ai.steps && st.claude_waits().next().is_some() {
             ui.p.fill(a, a.h / 2.0, c.warn);
         }
         let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
@@ -105,6 +105,9 @@ fn detail(st: &State, i: Island) -> String {
             let waits: Vec<_> = st.claude_waits().map(|s| format!("{}: {}", s.title(), doing(s.phase))).collect();
             if !waits.is_empty() {
                 return waits.join(", ");
+            }
+            if let Some(l) = super::steps::line(st) {
+                return l.words;
             }
             let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
             let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
@@ -400,6 +403,27 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let on = st.claude_waits().next().map(|_| smooth_core::color::rgb(if c.dark { 0x1c0d08 } else { 0xffffff }));
             let (text, dim) = (on.unwrap_or(c.text), on.unwrap_or(c.dim));
             let load = |v| on.unwrap_or(load_color(&c, v));
+            if let Some(l) = super::steps::line(st) {
+                // The ring stays where it is; what follows it makes way for the words.
+                f.x = (f.h - 24.0) / 2.0;
+                if let Some((_, w)) = on_bar(st).next() {
+                    let v = w.used / 100.0;
+                    f.add(24.0, |ui, r| {
+                        ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, cfg.shown(v), load_color(&c, v), load_track(&c, v));
+                        if l.tone == super::steps::Tone::Plain {
+                            ui.p.circle(r.cx(), r.cy(), 2.6, c.accent);
+                        }
+                    });
+                    f.gap(5.0);
+                } else {
+                    f.gap(5.0);
+                }
+                f.add(18.0, |ui, r| super::steps::icon(ui, r, &l));
+                f.gap(6.0);
+                f.add(super::steps::room(f.sh), |ui, r| super::steps::draw(ui, r, &l));
+                f.gap(15.0);
+                return;
+            }
             let track = |v| on.map_or(load_track(&c, v), |o| o.alpha(0.28));
             if cfg.detail == Detail::Rings && on_bar(st).next().is_some() {
                 // One small thing, quiet until a limit is nearly used up. The rest is a click away.

@@ -312,6 +312,8 @@ pub struct Ai {
     pub number: Number,
     pub count: Count,
     pub detail: Detail,
+    /// Say on the bar what Claude is doing.
+    pub steps: bool,
     pub warn: bool,
     /// By account. For the others see `usage::seats`.
     pub accounts: BTreeMap<String, Seat>,
@@ -434,7 +436,7 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Used, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self { t3: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Used, detail: Detail::Rings, steps: true, warn: true, accounts: BTreeMap::new() }
     }
 }
 impl Ai {
