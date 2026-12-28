@@ -1,9 +1,10 @@
 //! A piece of glass together with what is in it. Painting happens only here; everything that
 //! moves is handed to the compositor.
 use crate::state::{Field, State, What};
-use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
+use crate::ui::{draw_sprite, Ctx, Drawn, Drops, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
+use smooth_compose::goo::Buds;
 use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
@@ -222,6 +223,13 @@ struct Live {
     dot: Option<Frame>,
 }
 
+struct Dripping {
+    what: Drops,
+    buds: Buds,
+    mark: Frame,
+    names: Layer,
+}
+
 /// What can happen to a picture.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Poke {
@@ -250,6 +258,9 @@ pub struct Page {
     wave: Option<(Rect, Color, Wave)>,
     marquee: Option<(Rect, String, Marquee)>,
     sprites: HashMap<String, Live>,
+    drops: Option<Dripping>,
+    /// It takes the place of one just like it, so nothing makes an entrance.
+    still: bool,
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
     turned: bool,
@@ -279,6 +290,8 @@ impl Page {
             wave: None,
             marquee: None,
             sprites: HashMap::new(),
+            drops: None,
+            still: false,
             gone: vec![],
             turned: false,
             held: None,
@@ -323,6 +336,7 @@ impl Page {
         self.out = out;
         self.parts(cx)?;
         self.sprites(cx)?;
+        self.drops(cx)?;
         match self.out.body {
             Some((area, total)) => {
                 if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
@@ -439,6 +453,49 @@ impl Page {
                     self.drop_part(&c.visual);
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Pills run out of the field the first time, and only the chosen one changes from then on.
+    fn drops(&mut self, cx: &Cx) -> Result<()> {
+        let (k, pal) = (cx.scale, &cx.st.pal);
+        if self.drops.as_ref().is_some_and(|o| self.out.drops.as_ref().is_none_or(|d| d.to != o.what.to || d.from != o.what.from)) {
+            let old = self.drops.take().unwrap();
+            for v in [old.buds.visual.cast::<Visual>()?, old.mark.visual.cast()?, old.names.visual.cast()?] {
+                self.drop_part(&v);
+            }
+            self.still = true;
+        }
+        let Some(d) = self.out.drops.clone().filter(|d| !d.to.is_empty()) else { return Ok(()) };
+        let row = rect(d.to[0].x, d.to[0].y, d.to[d.to.len() - 1].right() - d.to[0].x, d.to[0].h);
+        let fresh = self.drops.is_none();
+        if fresh {
+            let time = if self.still { Duration::ZERO } else { cx.motion.drip(false).mul_f32(0.9) };
+            let to: Vec<Rect> = d.to.iter().map(|r| px(*r, k)).collect();
+            let buds = Buds::new(cx.gfx, (self.size.w, self.size.h), px(d.from, k), &to, pal.raised, k, time)?;
+            let mark = Frame::new(cx.gfx, (self.size.w, self.size.h), 0.0, pal.accent)?;
+            let names = cx.gfx.layer()?;
+            let at = px(row, k);
+            names.visual.SetOffset(Vector3 { X: at.x, Y: at.y, Z: 0.0 })?;
+            let kids = self.root.Children()?;
+            kids.InsertAtTop(&buds.visual)?;
+            kids.InsertAtTop(&mark.visual)?;
+            kids.InsertAtTop(&names.visual)?;
+            if !time.is_zero() {
+                fade(&names.visual, Some(0.0), 1.0, time.mul_f32(0.4), time.mul_f32(0.3))?;
+            }
+            mark.go(px(d.to[d.on], k), d.to[d.on].h / 2.0 * k, None, Duration::ZERO)?;
+            if !time.is_zero() {
+                fade(&mark.visual, Some(0.0), 1.0, time.mul_f32(0.35), time.mul_f32(0.45))?;
+            }
+            self.drops = Some(Dripping { what: d.clone(), buds, mark, names });
+        }
+        let o = self.drops.as_mut().unwrap();
+        if fresh || o.what != d || o.names.stale() {
+            o.mark.go(px(d.to[d.on], k), d.to[d.on].h / 2.0 * k, cx.motion.panel(), Duration::ZERO)?;
+            o.names.paint(row.w, row.h, k, |p| d.names(p, pal, (row.x, row.y)))?;
+            o.what = d;
         }
         Ok(())
     }
@@ -866,6 +923,7 @@ impl Surface {
             p.remove(&self.glass);
         }
         let mut next = Page::new(cx, &self.glass)?;
+        next.still = true;
         next.paint(cx, &self.glass, &self.what, self.rect, false)?;
         if let (Some(b), Some(old)) = (&mut next.body, &self.page.body) {
             b.resume(cx, &self.what, old.scroll)?;

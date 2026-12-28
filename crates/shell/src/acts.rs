@@ -175,6 +175,7 @@ impl App {
             Act::Paste(id) => self.paste(id),
             Act::StashCopy(id) => self.copy_item(id),
             Act::Sort(s) => self.sort_clips(s),
+            Act::Scope(s) => self.look_for(s),
             Act::Edit(p) => self.draw_on(p),
             Act::StashPin(id) => {
                 if let Some(i) = self.st.stash.items.iter_mut().find(|i| i.id == id) {

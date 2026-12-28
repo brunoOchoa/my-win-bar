@@ -81,6 +81,35 @@ fn word_score(q: &[char], low: &[char], start: &dyn Fn(usize) -> bool) -> Option
         .max()
 }
 
+/// Whether every word of the query is somewhere in the name.
+pub fn has_words(query: &str, name: &str) -> bool {
+    let fold_all = |s: &str| s.chars().map(fold).collect::<String>();
+    let name = fold_all(name);
+    fold_all(query).split_whitespace().all(|w| name.contains(w))
+}
+
+/// What the search shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Scope {
+    #[default]
+    All,
+    Apps,
+    Files,
+    Settings,
+}
+impl Scope {
+    /// Those there are. Without a search for files there is nothing to choose them for.
+    pub fn all(files: bool) -> impl Iterator<Item = Scope> {
+        [Scope::All, Scope::Apps, Scope::Files, Scope::Settings].into_iter().filter(move |s| files || *s != Scope::Files)
+    }
+    /// The one after this, or before it. After the last comes the first.
+    pub fn next(self, back: bool, files: bool) -> Scope {
+        let v: Vec<Scope> = Scope::all(files).collect();
+        let at = v.iter().position(|s| *s == self).unwrap_or(0);
+        v[(at + if back { v.len() - 1 } else { 1 }) % v.len()]
+    }
+}
+
 /// `yt lofi` and friends. Returns the label and the address.
 pub fn shortcut(query: &str) -> Option<(&'static str, String)> {
     let (key, rest) = query.trim().split_once(' ')?;

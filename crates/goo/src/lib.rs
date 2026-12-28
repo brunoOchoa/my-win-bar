@@ -131,11 +131,14 @@ pub struct Birth {
     pub back: bool,
     /// Pixels per unit of the interface: necks are thicker where everything is bigger.
     pub scale: f32,
+    /// How far the island has risen towards the pointer, in pixels. It lies down while the panel drips out.
+    pub lift: f32,
 }
 
 /// One moment of a [`Birth`].
 #[derive(Clone, Copy, Debug)]
 pub struct Moment {
+    pub island: Blob,
     /// The panel as it is now. Give it to [`outline`] together with the island.
     pub panel: Blob,
     /// How much of what is in the panel can be seen.
@@ -155,24 +158,26 @@ impl Birth {
     }
     /// The edges set out one after another. That stretches the drop, and the neck tears while it is long.
     pub fn at(&self, t: f32) -> Moment {
-        let (o, b) = (self.island, self.panel);
+        let up = if self.back { 1.0 } else { 1.0 - smooth(0.0, 0.14, t) };
+        let (o, b) = (Blob { y: self.island.y + self.lift * up, ..self.island }, self.panel);
         if t >= self.time() {
-            return if self.back { Moment { panel: o.melting(0.0), content: 0.0, shadow: 0.0 } } else { Moment { panel: b.melting(0.0), content: 1.0, shadow: 1.0 } };
+            return if self.back { Moment { island: o, panel: o.melting(0.0), content: 0.0, shadow: 0.0 } } else { Moment { island: o, panel: b.melting(0.0), content: 1.0, shadow: 1.0 } };
         }
         let t = t.max(0.0);
         let u = smooth(0.0, self.time(), t);
+        // Two that lie on each other would only swell, and jump back to their size in the end.
         let (side, near, far, round, melt, content) = if self.back {
-            (1.0 - u, 1.0 - (u * 1.35).min(1.0), 1.0 - u.powf(1.25), 1.0 - u, 40.0 * self.scale * smooth(0.0, 0.35, u), 1.0 - smooth(0.0, 0.3, u))
+            (1.0 - u, 1.0 - (u * 1.35).min(1.0), 1.0 - u.powf(1.25), 1.0 - u, 40.0 * self.scale * smooth(0.0, 0.35, u) * (1.0 - smooth(0.6, 1.0, u)), 1.0 - smooth(0.0, 0.3, u))
         } else {
             let late = spring(t - 0.07, 17.0, 0.86);
-            (spring(t, 15.0, 0.82), late, spring(t, 16.5, 0.76), spring(t, 16.0, 0.9).min(1.0), 46.0 * self.scale * (1.0 - smooth(0.26, 0.52, t)), smooth(0.13, 0.34, t))
+            (spring(t, 15.0, 0.82), late, spring(t, 16.5, 0.76), spring(t, 16.0, 0.9).min(1.0), 46.0 * self.scale * smooth(0.0, 0.1, t) * (1.0 - smooth(0.26, 0.52, t)), smooth(0.13, 0.34, t))
         };
         let shadow = if self.back { 1.0 - smooth(0.45, 1.0, u) } else { smooth(0.0, 0.24, t) };
         // The far edge leads whether the panel is above the island or below it.
         let (top, bottom) = if b.y < o.y { (far, near) } else { (near, far) };
         let (l, r) = (mix(o.x, b.x, side), mix(o.x + o.w, b.x + b.w, side));
         let (c, d) = (mix(o.y, b.y, top), mix(o.y + o.h, b.y + b.h, bottom));
-        Moment { panel: Blob { x: l, y: c, w: (r - l).max(8.0), h: (d - c).max(8.0), r: mix(o.r, b.r, round), melt }, content, shadow }
+        Moment { island: o, panel: Blob { x: l, y: c, w: (r - l).max(8.0), h: (d - c).max(8.0), r: mix(o.r, b.r, round), melt }, content, shadow }
     }
 
     /// The whole of it as pictures to be blended, for whoever can only turn one path into another of the same build.
@@ -181,17 +186,61 @@ impl Birth {
         let mut out: Vec<Frame> = Vec::with_capacity(steps + 2);
         for i in 0..=steps {
             let at = i as f32 / steps as f32;
-            let mut lines = outline(&[self.island, self.at(at * self.time()).panel]);
-            lines.sort_by(|a, b| area(b).total_cmp(&area(a)));
-            let mut lines = lines.iter();
-            let Some(main) = lines.next() else { continue };
-            let rest = lines.next();
-            // Where it tears or joins, one picture gives way to the next at once instead of being bent into it.
-            if let Some(last) = out.last().filter(|f| f.torn != rest.is_some()) {
-                let again = Frame { at: at - BLINK, ..last.clone() };
-                out.push(again);
-            }
-            out.push(Frame { at, torn: rest.is_some(), pieces: [even(main), rest.map_or_else(|| vec![AWAY; POINTS], even)] });
+            let m = self.at(at * self.time());
+            add(&mut out, at, &[m.island, m.panel]);
+        }
+        out
+    }
+}
+/// The next picture of a film.
+fn add(out: &mut Vec<Frame>, at: f32, blobs: &[Blob; 2]) {
+    let mut lines = outline(blobs);
+    lines.sort_by(|a, b| area(b).total_cmp(&area(a)));
+    let mut lines = lines.iter();
+    let Some(main) = lines.next() else { return };
+    let rest = lines.next();
+    // Where it tears or joins, one picture gives way to the next at once instead of being bent into it.
+    if let Some(last) = out.last().filter(|f| f.torn != rest.is_some()) {
+        let again = Frame { at: at - BLINK, ..last.clone() };
+        out.push(again);
+    }
+    out.push(Frame { at, torn: rest.is_some(), pieces: [even(main), rest.map_or_else(|| vec![AWAY; POINTS], even)] });
+}
+
+/// A small pill that drips out of the lower edge of something wide, stays round and comes to rest below it.
+#[derive(Clone, Copy, Debug)]
+pub struct Bud {
+    /// Bigger than the pill on all sides but the lower one.
+    pub stem: Blob,
+    pub to: Blob,
+    /// Seconds it waits for its neighbours to go first.
+    pub wait: f32,
+    pub scale: f32,
+}
+impl Bud {
+    /// Seconds it takes without the wait.
+    pub const TIME: f32 = 0.44;
+    pub fn at(&self, t: f32) -> Blob {
+        let (b, t) = (self.to, t - self.wait);
+        if t >= Self::TIME {
+            return b.melting(0.0);
+        }
+        // The lower edge goes first, and the drop is long and narrow until it lets go.
+        let from = self.stem.y + self.stem.h - b.h - 5.0 * self.scale;
+        let (low, high) = (spring(t, 19.0, 0.72), spring(t - 0.05, 20.0, 0.8));
+        let (y, d) = (mix(from, b.y, high), mix(from + b.h, b.y + b.h, low));
+        let thin = b.w * 0.24 * (1.0 - spring(t, 15.0, 0.8));
+        let melt = 24.0 * self.scale * smooth(0.0, 0.06, t) * (1.0 - smooth(0.16, 0.34, t));
+        let (w, h) = (b.w - thin, (d - y).max(8.0));
+        Blob { x: b.x + thin / 2.0, y, w, h, r: b.r.min(h / 2.0).min(w / 2.0), melt }
+    }
+    /// As pictures to be blended, over `time` seconds. Only what is below the stem is worth showing.
+    pub fn film(&self, time: f32) -> Vec<Frame> {
+        let steps = (time * 60.0).ceil().max(1.0) as usize;
+        let mut out = vec![];
+        for i in 0..=steps {
+            let at = i as f32 / steps as f32;
+            add(&mut out, at, &[self.stem, self.at(at * time)]);
         }
         out
     }
@@ -345,7 +394,7 @@ mod tests {
     fn a_drop_stretches_and_then_tears_once() {
         for below in [false, true] {
             let panel = if below { Blob { y: 1100.0, ..PANEL } } else { PANEL };
-            let b = Birth { island: ISLAND, panel, back: false, scale: 1.0 };
+            let b = Birth { island: ISLAND, panel, back: false, scale: 1.0, lift: 0.0 };
             let pieces: Vec<usize> = (0..=62).map(|i| outline(&[ISLAND, b.at(i as f32 / 100.0).panel]).len()).collect();
             assert_eq!((pieces[0], pieces[62]), (1, 2));
             assert_eq!(pieces.windows(2).filter(|w| w[0] != w[1]).count(), 1, "{pieces:?}");
@@ -353,13 +402,44 @@ mod tests {
     }
     #[test]
     fn it_ends_where_it_should() {
-        let b = Birth { island: ISLAND, panel: PANEL, back: false, scale: 1.0 };
+        let b = Birth { island: ISLAND, panel: PANEL, back: false, scale: 1.0, lift: 0.0 };
         assert_eq!(b.at(b.time()).panel, PANEL);
         let near = b.at(b.time() - 0.001).panel;
         assert!((near.y - PANEL.y).abs() < 1.5 && (near.w - PANEL.w).abs() < 1.5, "{near:?}");
         let home = Birth { back: true, ..b };
         assert_eq!(home.at(0.0).panel, PANEL);
         assert_eq!(home.at(home.time()).panel, ISLAND);
+    }
+    #[test]
+    fn a_bud_leaves_its_stem_once() {
+        let stem = Blob::new(0.0, 0.0, 160.0, 48.0, 24.0);
+        for scale in [1.0, 1.5, 2.0] {
+            let big = |b: Blob| Blob { x: b.x * scale, y: b.y * scale, w: b.w * scale, h: b.h * scale, r: b.r * scale, melt: 0.0 };
+            let b = Bud { stem: big(stem), to: big(Blob::new(40.0, 60.0, 80.0, 32.0, 16.0)), wait: 0.05, scale };
+            let film = b.film(b.wait + Bud::TIME);
+            assert!(!film[0].torn && film.last().unwrap().torn);
+            assert_eq!(film.windows(2).filter(|w| w[0].torn != w[1].torn).count(), 1);
+            let last = bounds(&film.last().unwrap().pieces[1]);
+            assert!((last.1 - b.to.y).abs() < 1.0 && (last.2 - b.to.x - b.to.w).abs() < 1.0, "{last:?}");
+            assert!((bounds(&film[0].pieces[0]).3 - b.stem.h).abs() < 1.0, "nothing hangs out before it begins");
+        }
+    }
+    #[test]
+    fn next_to_the_island_nothing_jumps() {
+        for (back, lift) in [(false, 0.0), (false, -4.0), (true, 0.0)] {
+            let b = Birth { island: ISLAND, panel: PANEL, back, scale: 1.0, lift };
+            // The picture at rest and the one next to it.
+            let (t, near) = if back { (b.time(), b.time() - 1.0 / 60.0) } else { (0.0, 1.0 / 60.0) };
+            let size = |t: f32| {
+                let m = b.at(t);
+                bounds(&outline(&[m.island, m.panel])[0])
+            };
+            let (a, z) = (size(t), size(near));
+            assert!((a.3 - z.3).abs() < 3.0 && (a.0 - z.0).abs() < 12.0, "{a:?} {z:?}");
+            assert_eq!(b.at(0.0).island.y, ISLAND.y + lift);
+        }
+        let b = Birth { island: ISLAND, panel: PANEL, back: false, scale: 1.0, lift: -4.0 };
+        assert_eq!(b.at(0.2).island, ISLAND);
     }
     #[test]
     fn a_dragged_part_sticks_and_comes_off() {
@@ -386,7 +466,7 @@ mod tests {
     #[test]
     fn the_shadow_comes_and_goes_without_a_jump() {
         for back in [false, true] {
-            let b = Birth { island: ISLAND, panel: PANEL, back, scale: 1.0 };
+            let b = Birth { island: ISLAND, panel: PANEL, back, scale: 1.0, lift: 0.0 };
             let v: Vec<f32> = (0..=100).map(|i| b.at(b.time() * i as f32 / 100.0).shadow).collect();
             assert_eq!((v[0], v[100]), if back { (1.0, 0.0) } else { (0.0, 1.0) });
             assert!(v.windows(2).all(|w| (w[0] - w[1]).abs() < 0.06 && (w[0] >= w[1]) >= back), "{v:?}");
@@ -396,7 +476,7 @@ mod tests {
     fn a_film_can_be_blended() {
         for (back, scale) in [(false, 1.0), (true, 1.0), (false, 2.0), (true, 2.0)] {
             let big = |b: Blob| Blob { x: b.x * scale, y: b.y * scale, w: b.w * scale, h: b.h * scale, r: b.r * scale, melt: 0.0 };
-            let b = Birth { island: big(ISLAND), panel: big(PANEL), back, scale };
+            let b = Birth { island: big(ISLAND), panel: big(PANEL), back, scale, lift: 0.0 };
             let film = b.film();
             assert_eq!((film[0].at, film[film.len() - 1].at), (0.0, 1.0));
             assert!(film.windows(2).all(|w| w[0].at < w[1].at));

@@ -772,7 +772,14 @@ impl App {
     pub fn edited(&mut self, f: Field) {
         match f {
             Field::Search => {
-                (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
+                let q = self.st.draft(f).trim().to_string();
+                if q.is_empty() {
+                    self.st.scope = Default::default();
+                }
+                self.st.hits = crate::search::refresh(&self.st, &q, &self.st.hits);
+                self.st.seeking = self.st.cfg.search.files && q.chars().count() >= 2;
+                self.st.selected = 0;
+                self.st.sift();
                 self.later(Tick::Files, 120);
                 self.dirty |= topic::SEARCH;
             }
@@ -781,6 +788,13 @@ impl App {
             Field::Clips => self.first_clip(),
             _ => {}
         }
+    }
+
+    /// Search only among such things.
+    pub fn look_for(&mut self, s: smooth_core::search::Scope) {
+        (self.st.scope, self.st.selected) = (s, 0);
+        self.st.sift();
+        self.dirty |= topic::SEARCH;
     }
 
     // The keyboard.
@@ -816,6 +830,8 @@ impl App {
                 return;
             }
             _ if self.clips_key(k, ctrl) => return,
+            // With Ctrl the focus goes on to the buttons.
+            VK_TAB if searching && !menu && !ctrl && self.focus.is_none() => return self.look_for(self.st.scope.next(shift, self.st.cfg.search.files)),
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {

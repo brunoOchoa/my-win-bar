@@ -2,6 +2,7 @@
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
+use smooth_core::search::Scope;
 use smooth_core::{rect, Rect};
 
 const PAD: f32 = 18.0;
@@ -12,6 +13,9 @@ const ROW: f32 = 50.0;
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
 const CARD: f32 = 198.0;
 const LINE: f32 = 34.0;
+/// What to search for: the pills and the room around them.
+const PILL: f32 = 32.0;
+const PILLS: f32 = PILL + 12.0;
 
 /// What is pinned in Start: the user's choice, or else the taskbar's pins.
 pub fn pinned(st: &State) -> Vec<String> {
@@ -34,10 +38,10 @@ fn searching(st: &State) -> bool {
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     if searching(st) {
-        let list = (st.results.len().min(ROWS) as f32 * ROW).max(CARD + 3.0 * LINE);
-        // Enough for any of them, so that it stays as it is while going through the list.
+        // Room for an app with all it can do: the field and the pills stay where they are while typing and choosing.
+        let list = (ROWS as f32 * ROW).max(CARD + 6.0 * LINE);
         let list = st.results.iter().take(ROWS).map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
-        return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD);
+        return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + PILLS + list + 12.0 + 20.0 + PAD);
     }
     let pins = pinned(st).len().div_ceil(COLS).clamp(1, 3) as f32;
     let recent = if st.cfg.search.recent { st.recent.len().min(6).div_ceil(2) as f32 } else { 0.0 };
@@ -54,6 +58,7 @@ pub fn draw(ui: &mut Ui) {
     ui.field(top, Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
     a.cut_top(12.0);
     if searching(st) {
+        scopes(ui, a.cut_top(PILLS), top);
         return results(ui, a);
     }
     let mut foot = a.cut_bottom(40.0);
@@ -136,6 +141,32 @@ pub fn body(ui: &mut Ui) {
     }
 }
 
+fn scopes(ui: &mut Ui, a: Rect, field: Rect) {
+    let (mut x, mut d) = (a.x + 4.0, Drops { from: field, to: vec![], names: vec![], on: 0 });
+    for (i, s) in Scope::all(ui.st.cfg.search.files).enumerate() {
+        let name = match s {
+            Scope::All => tr("All"),
+            Scope::Apps => tr("Apps"),
+            Scope::Files => tr("Files"),
+            Scope::Settings => tr("Settings"),
+        };
+        let r = rect(x, a.y, (ui.p.measure(name, 12.5, 600) + 30.0).ceil(), PILL);
+        x = r.right() + 8.0;
+        let on = s == ui.st.scope;
+        if on {
+            d.on = i;
+        }
+        ui.spot(r, name, PILL / 2.0, Act::Scope(s)).role = Role::Radio(on);
+        d.to.push(r);
+        d.names.push(name);
+    }
+    ui.out.drops = Some(d);
+    let key = rect(x + 4.0, a.y, ui.p.measure("Tab", 11.0, 600) + 12.0, PILL);
+    let key = key.center(key.w, 20.0);
+    ui.p.fill(key, 6.0, ui.c.track);
+    ui.center("Tab", key, 11.0, 600, ui.c.dim);
+}
+
 fn results(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let mut foot = a.cut_bottom(20.0);
@@ -151,6 +182,9 @@ fn results(ui: &mut Ui, mut a: Rect) {
     a.cut_bottom(12.0);
     let mut side = a.cut_right(a.w * 0.4);
     a.cut_right(14.0);
+    if st.results.is_empty() && st.seeking && st.scope == Scope::Files {
+        return;
+    }
     if st.results.is_empty() {
         ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Search));
         return;

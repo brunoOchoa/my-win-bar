@@ -154,6 +154,23 @@ impl PartialEq for Drawn {
     }
 }
 
+/// Pills to choose from that drip out of the field above them.
+#[derive(Clone, PartialEq)]
+pub struct Drops {
+    pub from: Rect,
+    pub to: Vec<Rect>,
+    pub names: Vec<&'static str>,
+    pub on: usize,
+}
+impl Drops {
+    pub fn names(&self, p: &Painter, c: &Palette, at: (f32, f32)) {
+        for (i, (n, r)) in self.names.iter().zip(&self.to).enumerate() {
+            let on = i == self.on;
+            p.text(n, r.offset(-at.0, -at.1), Ui::style(12.5, 600, if on { c.on_accent } else { c.dim }, Align::Center));
+        }
+    }
+}
+
 /// Everything a view declares besides what it paints.
 #[derive(Default, Clone)]
 pub struct Out {
@@ -164,6 +181,7 @@ pub struct Out {
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,
     pub sprites: Vec<Sprite>,
+    pub drops: Option<Drops>,
     pub wave: Option<(Rect, Color)>,
     pub thumbs: Vec<(isize, Rect)>,
     /// Text too long for its place: it scrolls by.

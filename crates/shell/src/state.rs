@@ -8,6 +8,7 @@ use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
+use smooth_core::search::Scope;
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
@@ -186,6 +187,7 @@ pub enum Act {
     StashDelete(u64),
     StashClear,
     Sort(Sort),
+    Scope(Scope),
     /// Draw on a picture.
     Edit(String),
     TodoDone(usize),
@@ -248,6 +250,8 @@ pub struct Hit {
     pub icon: IconRef,
     pub act: Act,
     pub kind: &'static str,
+    /// Where else than among everything it is shown.
+    pub scope: Scope,
     /// Further things to do: glyph, name, action.
     pub more: Vec<(char, &'static str, Act)>,
     pub score: i32,
@@ -420,7 +424,12 @@ pub struct State {
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
+    /// All that was found, and the part of it that `scope` lets through.
+    pub hits: Vec<Hit>,
     pub results: Vec<Hit>,
+    pub scope: Scope,
+    /// Files have been asked for and not come yet.
+    pub seeking: bool,
     /// What the list of copied things shows, and which part of them.
     pub clips: Vec<u64>,
     pub sort: Sort,
@@ -507,7 +516,10 @@ impl State {
             month: false,
             drafts: Default::default(),
             field: None,
+            hits: vec![],
             results: vec![],
+            scope: Scope::All,
+            seeking: false,
             clips: vec![],
             sort: Sort::All,
             selected: 0,
@@ -571,6 +583,12 @@ impl State {
     }
     pub fn app(&self, id: &str) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.id == id)
+    }
+    /// Show what belongs to the scope, best first.
+    pub fn sift(&mut self) {
+        crate::search::sort(&mut self.hits);
+        self.results = self.hits.iter().filter(|h| self.scope == Scope::All || h.scope == self.scope).cloned().collect();
+        self.selected = self.selected.min(self.results.len().saturating_sub(1));
     }
     pub fn pins(&self) -> &[String] {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)

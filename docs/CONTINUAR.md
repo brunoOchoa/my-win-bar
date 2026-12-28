@@ -30,7 +30,7 @@ Feche e abra o Terminal. Baixe o repositório com `git clone`, abra a pasta no C
    `views::radius` e as medidas da barra no começo de `views/bar.rs`. Ficou de fora a fonte do protótipo (`design/prototipo/fonts`).
 2. ~~As partes da barra grudam e se soltam ao arrastar.~~ Feito: `Cling` em `crates/goo`, `Pool` em `crates/compose/src/goo.rs` e `stick`/`pour` em
    `crates/shell/src/overlay.rs`. É o único lugar em que o programa redesenha quadros, e só enquanto se arrasta.
-3. Filtros da busca, pilha de avisos, capa da música e faixa de luz do tema.
+3. Pilha de avisos, capa da música e faixa de luz do tema. (Os filtros da busca estão prontos: `Scope` em `core::search`, `Bud` em `goo`, `Buds` em `compose`.)
 4. Navegador de arquivos com bandeja.
 5. Respostas rápidas do Teams e do WhatsApp. Ainda não se sabe se dá para responder pelos avisos do Windows; é o primeiro ponto a investigar.
 6. Nome próprio, ícone e atualizações pelo nosso repositório.

@@ -18,7 +18,7 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
 
 ## As animações de referência
 1. Todo painel nasce como gota da sua parte da barra e volta para ela. **Feito no Windows.**
-2. A busca solta filtros: Tudo, Apps, Arquivos, Ajustes.
+2. A busca solta filtros: Tudo, Apps, Arquivos, Ajustes. Clique ou Tab. **Feito no Windows.**
 3. A pilha de avisos se abre com um clique; arrastar para o lado dispensa.
 4. Os ajustes rápidos crescem a partir do ícone.
 5. Uma faixa diagonal de luz troca o tema claro e escuro.

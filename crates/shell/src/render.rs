@@ -102,7 +102,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);
-            st.results = crate::search::results(st, "no");
+            st.hits = crate::search::results(st, "no");
+            st.sift();
             What::Start
         }
         "code" => What::Code,
@@ -308,8 +309,9 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
             }
             ("search", _) if !value.is_empty() => {
                 st.drafts.insert(Field::Search, TextBox::new(value));
-                st.results = crate::search::results(&st, value);
+                st.hits = crate::search::results(&st, value);
                 st.selected = 0;
+                st.sift();
             }
             _ => {}
         }
@@ -416,6 +418,11 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         out = ui.out;
         if let Some((r, q)) = out.ring {
             p.stroke(r, q, 2.0, st.pal.accent);
+        }
+        if let Some(d) = &out.drops {
+            d.to.iter().for_each(|r| p.fill(*r, r.h / 2.0, st.pal.raised));
+            p.fill(d.to[d.on], d.to[d.on].h / 2.0, st.pal.accent);
+            d.names(p, &st.pal, (0.0, 0.0));
         }
         for s in &out.sprites {
             draw_sprite(p, &st.pal, &s.draw, s.r);

@@ -3,6 +3,7 @@ use crate::state::*;
 use crate::ui::g;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
+use smooth_core::search::Scope;
 use smooth_core::{calc, quickadd, search};
 
 /// Pages of Windows settings people look for, with words they might type.
@@ -34,7 +35,10 @@ const PAGES: &[(&str, &str, char)] = &[
 ];
 
 fn hit(title: &str, sub: &str, icon: IconRef, kind: &'static str, act: Act, score: i32) -> Hit {
-    Hit { title: title.into(), sub: sub.into(), icon, act, kind, more: vec![], score }
+    Hit { title: title.into(), sub: sub.into(), icon, act, kind, scope: Scope::All, more: vec![], score }
+}
+fn of(scope: Scope, h: Hit) -> Hit {
+    Hit { scope, ..h }
 }
 
 pub fn app_hit(st: &State, id: &str, score: i32) -> Hit {
@@ -42,7 +46,7 @@ pub fn app_hit(st: &State, id: &str, score: i32) -> Hit {
     let game = id.starts_with("steam:");
     let mut h = hit(&st.app_name(id), "", IconRef::App(key), if game { tr("Game") } else { tr("App") }, Act::Launch(id.into()), score);
     h.more = with_app(st, id).concat();
-    h
+    of(Scope::Apps, h)
 }
 /// Where the program of an app is.
 pub fn place(st: &State, id: &str) -> Option<(char, &'static str, Act)> {
@@ -82,16 +86,17 @@ pub fn with_app(st: &State, id: &str) -> [Vec<(char, &'static str, Act)>; 3] {
 }
 /// After something was pinned or unpinned, with the results still on the screen.
 pub fn pins_changed(st: &mut State) {
-    let more: Vec<_> = st.results.iter().map(|h| if let Act::Launch(id) = &h.act { Some(with_app(st, id).concat()) } else { None }).collect();
-    for (h, more) in st.results.iter_mut().zip(more) {
+    let more: Vec<_> = st.hits.iter().map(|h| if let Act::Launch(id) = &h.act { Some(with_app(st, id).concat()) } else { None }).collect();
+    for (h, more) in st.hits.iter_mut().zip(more) {
         h.more = more.unwrap_or(std::mem::take(&mut h.more));
     }
+    st.sift();
 }
 pub fn file_hit(f: &smooth_platform::files::Hit) -> Hit {
     let dir = std::path::Path::new(&f.path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     let mut h = hit(&f.name, &dir, IconRef::File(f.path.clone()), if f.folder { tr("Folder") } else { tr("File") }, Act::Url(f.path.clone()), 60);
     h.more = vec![(g::FOLDER, tr("Show in folder"), Act::Reveal(f.path.clone())), (g::COPY, tr("Copy the path"), Act::Copy(f.path.clone()))];
-    h
+    of(Scope::Files, h)
 }
 
 /// Everything that can be answered at once. Files arrive later, from `file_hit`.
@@ -139,19 +144,19 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             continue;
         }
         if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
-            v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
+            v.push(of(Scope::Settings, hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 30)));
         }
     }
     for (name, url, glyph) in PAGES {
         if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
-            v.push(hit(tr(name), tr("Windows settings"), IconRef::Glyph(*glyph), tr("Settings"), Act::Url(url.to_string()), s - 45));
+            v.push(of(Scope::Settings, hit(tr(name), tr("Windows settings"), IconRef::Glyph(*glyph), tr("Settings"), Act::Url(url.to_string()), s - 45)));
         }
     }
     for w in &st.wins {
         if q.chars().count() >= 3 {
             if let Some(s) = search::score(q, &w.title).filter(|s| *s > 100) {
                 let id = st.owner.get(&w.hwnd).cloned().unwrap_or_default();
-                v.push(hit(&w.title, &st.app_name(&id), IconRef::App(id), tr("Open window"), Act::Window(w.hwnd), s - 70));
+                v.push(of(Scope::Apps, hit(&w.title, &st.app_name(&id), IconRef::App(id), tr("Open window"), Act::Window(w.hwnd), s - 70)));
             }
         }
     }
@@ -166,11 +171,11 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
 pub fn sort(v: &mut [Hit]) {
     v.sort_by(|a, b| b.score.cmp(&a.score).then(a.title.len().cmp(&b.title.len())));
 }
-/// Recompute search results after the app list changed, keeping file hits that arrived earlier.
+/// Recompute search results after the text or the app list changed, keeping file hits that arrived earlier and still match.
 pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
     let mut v = results(st, query);
     if !v.is_empty() {
-        v.extend(previous.iter().filter(|h| matches!(h.icon, IconRef::File(_))).cloned());
+        v.extend(previous.iter().filter(|h| matches!(h.icon, IconRef::File(_)) && search::has_words(query, &h.title)).cloned());
         sort(&mut v);
     }
     v
@@ -203,7 +208,8 @@ mod tests {
     #[test]
     fn pinning_from_the_results_can_be_taken_back() {
         let mut st = state();
-        st.results = results(&st, "notep");
+        st.hits = results(&st, "notep");
+        st.sift();
         let can = |st: &State, on: bool| st.results[0].more.iter().any(|m| matches!(&m.2, Act::StartPin(id, x) if id == "notepad" && *x == on));
         assert!(can(&st, true) && !can(&st, false));
         st.cfg.bar.start_pins = Some(vec!["notepad".into()]);
@@ -246,6 +252,22 @@ mod tests {
         assert!(missing.is_empty(), "{missing:?}");
     }
     #[test]
+    fn a_scope_leaves_out_the_rest() {
+        let mut st = state();
+        st.hits = results(&st, "s");
+        st.hits.extend(["song.mp3", "sofa.png"].map(|n| file_hit(&smooth_platform::files::Hit { name: n.into(), path: format!(r"C:\{n}"), folder: false })));
+        let mut shown = |s: Scope| {
+            st.scope = s;
+            st.sift();
+            st.results.iter().map(|h| h.title.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(shown(Scope::Files), ["song.mp3", "sofa.png"]);
+        assert_eq!(shown(Scope::Apps), ["Steam"]);
+        let settings = shown(Scope::Settings);
+        assert!(settings.contains(&"Sound".into()) && settings.contains(&"Shut down".into()) && !settings.contains(&"Steam".into()), "{settings:?}");
+        assert!(shown(Scope::All).len() > settings.len() + 3);
+    }
+    #[test]
     fn the_web_is_always_an_option() {
         assert!(results(&state(), "zzzz").iter().any(|h| matches!(&h.act, Act::Url(u) if u.contains("zzzz"))));
     }
@@ -255,7 +277,8 @@ mod tests {
         let mut prev = results(&st, "notep");
         prev.push(file_hit(&smooth_platform::files::Hit { name: "notes.txt".into(), path: r"C:\notes.txt".into(), folder: false }));
         st.apps.retain(|a| a.id != "notepad");
-        let after = refresh(&st, "notep", &prev);
+        assert!(!refresh(&st, "notepa", &prev).iter().any(|h| h.scope == Scope::Files), "it no longer matches");
+        let after = refresh(&st, "note", &prev);
         assert!(!after.iter().any(|h| matches!(&h.act, Act::Launch(id) if id == "notepad")));
         assert!(after.iter().any(|h| matches!(&h.icon, IconRef::File(p) if p == r"C:\notes.txt")));
     }

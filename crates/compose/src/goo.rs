@@ -5,8 +5,8 @@
 use crate::gfx::Gfx;
 use crate::glass::{cast, span, ui_color, Bare, Chrome, Glass, Shape};
 pub use smooth_goo::Cling;
-use smooth_goo::{outline, Birth, Blob, Contour, AWAY};
-use smooth_shapes::color::Palette;
+use smooth_goo::{outline, Birth, Blob, Bud, Contour, AWAY};
+use smooth_shapes::color::{Color, Palette};
 use smooth_shapes::{rect, Rect};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -65,6 +65,28 @@ fn blob(s: Shape) -> Blob {
     Blob::new(s.rect.x, s.rect.y, s.rect.w, s.rect.h, s.radius)
 }
 
+/// The line runs along the inside of the edge.
+fn inner(s: Shape) -> Shape {
+    Shape { rect: s.rect.inset(0.5, 0.5), radius: s.radius - 0.5 }
+}
+fn outer(b: Blob) -> Rect {
+    rect(b.x, b.y, b.w, b.h).inset(-0.5, -0.5)
+}
+
+/// The colours of a rim, from its upper left to its lower right.
+fn stops(of: &Chrome) -> Result<Vec<(f32, windows::UI::Color)>> {
+    let b: CompositionLinearGradientBrush = of.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.StrokeBrush()?.cast()?;
+    let s = b.ColorStops()?;
+    (0..s.Size()?).map(|i| s.GetAt(i).and_then(|s| Ok((s.Offset()?, s.Color()?)))).collect()
+}
+fn sample(v: &[(f32, windows::UI::Color)], at: f32) -> windows::UI::Color {
+    let Some(i) = v.iter().position(|s| s.0 >= at) else { return v.last().map_or_else(Default::default, |s| s.1) };
+    let (a, b) = (v[i.saturating_sub(1)], v[i]);
+    let t = ((at - a.0) / (b.0 - a.0).max(1e-4)).clamp(0.0, 1.0);
+    let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
+    windows::UI::Color { A: mix(a.1.A, b.1.A), R: mix(a.1.R, b.1.R), G: mix(a.1.G, b.1.G), B: mix(a.1.B, b.1.B) }
+}
+
 pub(crate) struct Goo {
     pub visual: ContainerVisual,
     pub until: Instant,
@@ -77,9 +99,9 @@ pub(crate) struct Goo {
 }
 
 impl Goo {
-    pub fn new(gfx: &Rc<Gfx>, chromes: [&Rc<Chrome>; 2], island: Shape, panel: Shape, back: bool, scale: f32, time: Duration) -> Result<Goo> {
+    pub fn new(gfx: &Rc<Gfx>, chromes: [&Rc<Chrome>; 2], (island, lift): (Shape, f32), panel: Shape, back: bool, scale: f32, time: Duration) -> Result<Goo> {
         let c = &gfx.compositor;
-        let birth = Birth { island: blob(island), panel: blob(panel), back, scale };
+        let birth = Birth { island: blob(inner(island)), panel: blob(inner(panel)), back, scale, lift };
         let film = birth.film();
         let first = film.first().ok_or(E_NOTIMPL)?;
         let geo = c.CreatePathGeometryWithPath(&path(gfx, &first.pieces)?)?;
@@ -89,19 +111,23 @@ impl Goo {
             run.InsertKeyFrameWithEasingFunction(f.at, &path(gfx, &f.pieces)?, &even)?;
         }
         run.SetDuration(span(time))?;
+        // The first or the last picture in which they are apart.
+        let mut torn = film.iter().filter(|f| f.torn);
+        let edge = if back { torn.next_back() } else { torn.next() };
 
         let look = chromes[0];
         let whole = look.rim.Size()?;
         let visual = c.CreateContainerVisual()?;
         // The shadows run along below, or they would all be there at once in the end.
-        shadow(&visual, chromes[1], island.rect)?;
+        let low = shadow(&visual, chromes[1], island.rect)?;
         let shade = shadow(&visual, look, panel.rect)?;
-        let (offset, size, dark) = (c.CreateVector3KeyFrameAnimation()?, c.CreateVector2KeyFrameAnimation()?, c.CreateScalarKeyFrameAnimation()?);
+        let (offset, size, dark, down) = (c.CreateVector3KeyFrameAnimation()?, c.CreateVector2KeyFrameAnimation()?, c.CreateScalarKeyFrameAnimation()?, c.CreateVector3KeyFrameAnimation()?);
         let steps = (birth.time() * 60.0).ceil() as usize;
         for i in 0..=steps {
             let at = i as f32 / steps as f32;
             let m = birth.at(at * birth.time());
-            let (o, s) = cast(rect(m.panel.x, m.panel.y, m.panel.w, m.panel.h), look.reach.get());
+            let (o, s) = cast(outer(m.panel), look.reach.get());
+            down.InsertKeyFrameWithEasingFunction(at, cast(outer(m.island), chromes[1].reach.get()).0, &even)?;
             offset.InsertKeyFrameWithEasingFunction(at, o, &even)?;
             size.InsertKeyFrameWithEasingFunction(at, s, &even)?;
             dark.InsertKeyFrameWithEasingFunction(at, m.shadow, &even)?;
@@ -109,6 +135,7 @@ impl Goo {
         offset.SetDuration(span(time))?;
         size.SetDuration(span(time))?;
         dark.SetDuration(span(time))?;
+        down.SetDuration(span(time))?;
         let body = c.CreateContainerVisual()?;
         body.SetSize(whole)?;
         body.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
@@ -128,14 +155,55 @@ impl Goo {
         }
         let rim = c.CreateShapeVisual()?;
         rim.SetSize(whole)?;
-        let line = c.CreateSpriteShapeWithGeometry(&geo)?;
-        line.SetStrokeThickness(1.0)?;
-        line.SetStrokeBrush(&look.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.StrokeBrush()?)?;
-        rim.Shapes()?.Append(&line)?;
+        // Each piece has a rim of its own. Where it tears, they look as the one around both did, and then turn into
+        // the ones that the glass has at rest.
+        let mut lines = vec![];
+        for (k, of) in chromes.iter().enumerate() {
+            let one = c.CreatePathGeometryWithPath(&path(gfx, &first.pieces[k..=k])?)?;
+            let run = c.CreatePathKeyFrameAnimation()?;
+            for f in &film {
+                run.InsertKeyFrameWithEasingFunction(f.at, &path(gfx, &f.pieces[k..=k])?, &even)?;
+            }
+            run.SetDuration(span(time))?;
+            let line = c.CreateSpriteShapeWithGeometry(&one)?;
+            line.SetStrokeThickness(1.0)?;
+            let brush = c.CreateLinearGradientBrush()?;
+            brush.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+            brush.SetEndPoint(Vector2 { X: 1.0, Y: 1.0 })?;
+            let own = stops(of)?;
+            let turn = edge.map(|f| (f, bounds(f.pieces.iter().flatten()), bounds(f.pieces[k].iter())));
+            for &(s, col) in &own {
+                let stop = c.CreateColorGradientStopWithOffsetAndColor(s, col)?;
+                brush.ColorStops()?.Append(&stop)?;
+                let Some((f, all, me)) = turn else { continue };
+                let p = ((me.x + me.w * s - all.x) / all.w.max(1.0) + (me.y + me.h * s - all.y) / all.h.max(1.0)) / 2.0;
+                let shared = sample(&stops(look)?, p);
+                let a = c.CreateColorKeyFrameAnimation()?;
+                // As one, the first of them runs around everything with the colours it always has.
+                let joined = if k == 0 { col } else { shared };
+                let keys = if back {
+                    [(0.0, col), (f.at, shared), ((f.at + 0.001).min(1.0), joined), (1.0, joined)]
+                } else {
+                    [(0.0, joined), ((f.at - 0.001).max(0.0), joined), (f.at, shared), ((f.at + 0.2).min(1.0), col)]
+                };
+                for (at, col) in keys {
+                    a.InsertKeyFrameWithEasingFunction(at, col, &even)?;
+                }
+                a.SetDuration(span(time))?;
+                stop.StartAnimation(h!("Color"), &a)?;
+            }
+            line.SetStrokeBrush(&brush)?;
+            rim.Shapes()?.Append(&line)?;
+            lines.push((one, run));
+        }
         visual.Children()?.InsertAtTop(&body)?;
         visual.Children()?.InsertAtTop(&rim)?;
 
         geo.StartAnimation(h!("Path"), &run)?;
+        for (one, run) in &lines {
+            one.StartAnimation(h!("Path"), run)?;
+        }
+        low.StartAnimation(h!("Offset"), &down)?;
         shade.StartAnimation(h!("Offset"), &offset)?;
         shade.StartAnimation(h!("Size"), &size)?;
         shade.StartAnimation(h!("Opacity"), &dark)?;
@@ -150,7 +218,7 @@ impl Goo {
     pub fn shape(&self, now: Instant) -> Shape {
         let t = now.saturating_duration_since(self.start).as_secs_f32() / self.time.as_secs_f32().max(0.001);
         let b = self.birth.at(t * self.birth.time()).panel;
-        Shape { rect: rect(b.x, b.y, b.w, b.h), radius: b.r }
+        Shape { rect: outer(b), radius: b.r + 0.5 }
     }
 }
 impl Drop for Goo {
@@ -170,6 +238,49 @@ fn shadow(host: &ContainerVisual, of: &Chrome, r: Rect) -> Result<SpriteVisual> 
     v.SetSize(s)?;
     host.Children()?.InsertAtTop(&v)?;
     Ok(v)
+}
+
+/// Pills that drip out of the lower edge of a field, one after another. They stay as its colour below what is written on them.
+pub struct Buds {
+    pub visual: ShapeVisual,
+}
+impl Buds {
+    /// In pixels of a page of the size `area`. Without time they are just there.
+    pub fn new(gfx: &Gfx, area: (f32, f32), field: Rect, to: &[Rect], col: Color, scale: f32, time: Duration) -> Result<Buds> {
+        let c = &gfx.compositor;
+        let visual = c.CreateShapeVisual()?;
+        visual.SetSize(Vector2 { X: area.0, Y: area.1 })?;
+        // The field itself is painted already.
+        let clip = c.CreateInsetClip()?;
+        clip.SetTopInset(field.bottom())?;
+        visual.SetClip(&clip)?;
+        let fill = c.CreateColorBrushWithColor(ui_color(col))?;
+        let wait = |i: usize| i as f32 * 0.035;
+        let all = wait(to.len().saturating_sub(1)) + Bud::TIME;
+        let even = c.CreateLinearEasingFunction()?;
+        for (i, r) in to.iter().enumerate() {
+            let side = 40.0 * scale;
+            let stem = Blob::new(r.x - side, field.y, r.w + side * 2.0, field.h, field.h / 2.0);
+            let pill = Blob::new(r.x, r.y, r.w, r.h, r.h / 2.0);
+            let geo = if time.is_zero() {
+                c.CreatePathGeometryWithPath(&path(gfx, &outline(&[pill]))?)?
+            } else {
+                let film = Bud { stem, to: pill, wait: wait(i), scale }.film(all);
+                let geo = c.CreatePathGeometryWithPath(&path(gfx, &film.first().ok_or(E_NOTIMPL)?.pieces)?)?;
+                let run = c.CreatePathKeyFrameAnimation()?;
+                for f in &film {
+                    run.InsertKeyFrameWithEasingFunction(f.at, &path(gfx, &f.pieces)?, &even)?;
+                }
+                run.SetDuration(span(time))?;
+                geo.StartAnimation(h!("Path"), &run)?;
+                geo
+            };
+            let shape = c.CreateSpriteShapeWithGeometry(&geo)?;
+            shape.SetFillBrush(&fill)?;
+            visual.Shapes()?.Append(&shape)?;
+        }
+        Ok(Buds { visual })
+    }
 }
 
 /// Several pieces of glass with one outline around them, while one of them is moved by hand. Their
@@ -231,10 +342,8 @@ impl Pool {
     }
     /// Where the glasses are now, in the order they were given. The one that is `held` reaches out for the others by `melt` pixels.
     pub fn pour(&mut self, shapes: &[Shape], held: usize, melt: f32) -> Result<()> {
-        // The line runs along the inside of the edge.
-        let inner = |s: &Shape| blob(Shape { rect: s.rect.inset(0.5, 0.5), radius: s.radius - 0.5 });
-        let mut blobs: Vec<Blob> = shapes.iter().enumerate().filter(|s| s.0 != held).map(|s| inner(s.1)).collect();
-        blobs.extend(shapes.get(held).map(|s| inner(s).melting(melt)));
+        let mut blobs: Vec<Blob> = shapes.iter().enumerate().filter(|s| s.0 != held).map(|s| blob(inner(*s.1))).collect();
+        blobs.extend(shapes.get(held).map(|s| blob(inner(*s)).melting(melt)));
         if blobs == self.last {
             return Ok(());
         }

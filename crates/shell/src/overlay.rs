@@ -468,6 +468,9 @@ impl Overlay {
                     let time = if p.what == What::Switcher { motion.popover().mul_f32(0.6) } else { motion.popover() };
                     let from = glass(self.born).filter(|_| drips && !motion.drip(false).is_zero());
                     let dripped = from.is_some_and(|g| s.glass.drip(g, &self.bars, self.scale, motion.drip(false)).is_ok());
+                    if let (true, Some(g)) = (dripped, from) {
+                        g.lift(0.0, motion.follow())?;
+                    }
                     if !dripped {
                         s.glass.dry();
                         s.glass.pop_in((at.0 * self.scale, at.1 * self.scale), time)?;
@@ -883,6 +886,8 @@ impl Overlay {
     /// An island rises to meet the pointer.
     pub fn lift(&self, st: &State, i: Island, up: bool, motion: Motion) {
         let Some(s) = self.surface(Slot::Bar(i)).filter(|s| i != Island::Apps && (!up || matches!(s.what, What::Island(_)))) else { return };
+        // The one a panel hangs on stays where the liquid was.
+        let up = up && self.born != Some(i);
         let dy = if st.cfg.bar.edge == Edge::Bottom { -3.0 } else { 3.0 } * self.scale;
         let _ = s.glass.lift(if up && !motion.reduced { dy.round() } else { 0.0 }, motion.follow());
     }

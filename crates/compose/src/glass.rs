@@ -446,7 +446,7 @@ impl Glass {
     /// Drip out of another glass. `under` is the layer in which the liquid flows, below what is in that glass.
     pub fn drip(&self, from: &Glass, under: &ContainerVisual, scale: f32, time: Duration) -> Result<()> {
         self.show()?;
-        let goo = Goo::new(&self.gfx, [&self.chrome, &from.chrome], from.target(), self.target(), false, scale, time)?;
+        let goo = Goo::new(&self.gfx, [&self.chrome, &from.chrome], (from.target(), from.lifted.get()), self.target(), false, scale, time)?;
         under.Children()?.InsertAtBottom(&goo.visual)?;
         let clip = goo.clip()?;
         self.goo.replace(Some(goo));
@@ -459,7 +459,7 @@ impl Glass {
     /// Be drawn back into it, from wherever the liquid is.
     pub fn drain(&self, into: &Glass, under: &ContainerVisual, scale: f32, time: Duration) -> Result<()> {
         let now = self.goo.borrow().as_ref().map_or_else(|| self.target(), |g| g.shape(Instant::now()));
-        let goo = Goo::new(&self.gfx, [&self.chrome, &into.chrome], into.target(), now, true, scale, time)?;
+        let goo = Goo::new(&self.gfx, [&self.chrome, &into.chrome], (into.target(), into.lifted.get()), now, true, scale, time)?;
         under.Children()?.InsertAtBottom(&goo.visual)?;
         let clip = goo.clip()?;
         self.goo.replace(Some(goo));
