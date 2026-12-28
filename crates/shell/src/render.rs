@@ -97,11 +97,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
-        "bar-steps" | "bar-news" => {
+        "bar-steps" | "bar-news" | "bar-two" => {
             st.sessions.remove(0);
+            if name == "bar-two" {
+                for s in &mut st.sessions[1..] {
+                    (s.phase, s.since) = (Phase::Working, os::util::now() - 75);
+                }
+            }
             if name == "bar-news" {
                 let n = smooth_core::trail::News::Committed("6a5bfe8".into());
-                st.flash = Some((crate::views::steps::news(&n), std::time::Instant::now() + std::time::Duration::from_secs(60)));
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+                st.flash = Some(crate::views::steps::Flash { session: "b".into(), title: "harbour".into(), line: crate::views::steps::news(&n), until });
             }
             return Some(vec![]);
         }

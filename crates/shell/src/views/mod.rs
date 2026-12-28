@@ -149,7 +149,7 @@ pub fn key(st: &State, w: &What) -> Key {
             String::new(),
         ),
         // The words change, the time next to them only counts.
-        What::Island(I::Ai) => (format!("ai{:?}", steps::line(st).map(|l| (l.words, l.tone))), String::new()),
+        What::Island(I::Ai) => (format!("ai{:?}", steps::cells(st, 2).0.into_iter().map(|l| (l.top, l.below, l.line.tone)).collect::<Vec<_>>()), String::new()),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),

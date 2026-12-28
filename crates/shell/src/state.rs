@@ -493,8 +493,8 @@ pub struct State {
     pub sessions: Vec<smooth_core::claude::Session>,
     /// What each of them does, step by step. Up to date while one is at work.
     pub trails: HashMap<String, smooth_core::trail::Trail>,
-    /// Something the bar says about them for a moment, and until when.
-    pub flash: Option<(crate::views::steps::Line, Instant)>,
+    /// Something the bar says about them for a moment.
+    pub flash: Option<crate::views::steps::Flash>,
     /// The session whose steps are listed.
     pub unfolded: Option<String>,
     /// The news that opened the panel by itself. Then the panel shows nothing else.

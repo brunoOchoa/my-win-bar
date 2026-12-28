@@ -56,6 +56,8 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
 - Os passos do Claude na parte de IA ("Compilando 1:38") vêm da própria conversa: `core/src/trail.rs` (com testes) lê só as linhas novas do arquivo
   (`look_at_trails` em `jobs.rs`), uma vez por segundo e só enquanto uma sessão trabalha (`Tick::Trails`); o desenho e as palavras estão em `views/steps.rs`.
   Se a sessão tem um plano (`update_plan`, `TodoWrite`), o texto é o nome do passo dele (`Trail::task`); senão, a descrição do comando ou só o nome do programa.
+  Na barra são duas linhas (`steps::cells`): o passo do plano e a ação; com duas sessões, lado a lado, o nome de cada uma e o que faz; as outras viram "+1".
+  Sessões na nuvem não deixam nada neste PC (nem arquivo, nem registro do aplicativo): a barra não as vê.
   A largura não muda de um passo para outro. Vários passos pedidos de uma vez rodam em fila: vale o que tem `call-started`, senão o primeiro. "Commit salvo" e
   "Testes certos" só aparecem quando o fim do comando prova isso (não com `| tail`). Clicar no cartão abre os passos. Desliga em `ai.steps`.
 - Limites do Claude: a barra roda `claude -p "/usage"`, que não gasta tokens, e lê `~/.claude.json` (`claude_asks` em `jobs.rs`). No Git Bash,

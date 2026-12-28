@@ -18,19 +18,17 @@ pub enum Tone {
     Bad,
     Wants,
 }
-/// One line about it: a sign, a few words and a time or the like.
+/// What there is to say about it: a sign, a few words and a time or the like.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
     pub glyph: char,
     pub words: String,
     pub tail: String,
     pub tone: Tone,
-    /// So many other sessions are at work.
-    pub others: usize,
 }
 impl Line {
     fn new(glyph: char, words: &str, tail: String, tone: Tone) -> Line {
-        Line { glyph, words: words.into(), tail, tone, others: 0 }
+        Line { glyph, words: words.into(), tail, tone }
     }
     fn color(&self, c: &Palette) -> Color {
         match self.tone {
@@ -40,6 +38,23 @@ impl Line {
             Tone::Wants => c.warn,
         }
     }
+}
+/// Something the bar says about a session for a moment.
+#[derive(Clone, Debug)]
+pub struct Flash {
+    pub session: String,
+    pub title: String,
+    pub line: Line,
+    pub until: std::time::Instant,
+}
+/// One session on the bar, in two lines.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cell {
+    pub line: Line,
+    pub top: String,
+    pub below: String,
+    /// The upper line is what has the colour.
+    alone: bool,
 }
 
 fn glyph(d: Deed) -> char {
@@ -132,45 +147,83 @@ pub fn finished(well: bool, took: i64) -> Line {
         Line::new(g::CLOSE, super::bar::doing(Phase::Failed), String::new(), Tone::Bad)
     }
 }
-/// What the bar has to say about Claude, if anything.
-pub fn line(st: &State) -> Option<Line> {
+/// What the bar has to say about Claude: at most so many sessions, and how many more there are.
+pub fn cells(st: &State, most: usize) -> (Vec<Cell>, usize) {
     if !st.cfg.ai.steps {
-        return None;
+        return (vec![], 0);
     }
-    if let Some(s) = st.claude_waits().next() {
-        let words = if s.phase == Phase::Approval { tr("Wants your permission") } else { tr("Has a question") };
-        return Some(Line::new(g::IMPORTANT, words, String::new(), Tone::Wants));
+    let (now, flash) = (now(), st.flash.as_ref().filter(|f| f.until > std::time::Instant::now()));
+    // Its line, the thing on its list, its name, and when it was last asked for something.
+    let mut all: Vec<(Line, Option<String>, String, i64, &str)> = vec![];
+    let told = st.cfg.alerts.claude != smooth_core::config::Agents::Off;
+    for s in &st.sessions {
+        let t = st.trails.get(&s.id);
+        let (line, task) = if s.phase.waits() && told {
+            let words = if s.phase == Phase::Approval { tr("Wants your permission") } else { tr("Has a question") };
+            (Line::new(g::IMPORTANT, words, String::new(), Tone::Wants), None)
+        } else if let Some(f) = flash.filter(|f| f.session == s.id) {
+            (f.line.clone(), None)
+        } else if s.phase == Phase::Working {
+            (step(s, t, now), t.and_then(Trail::task).map(String::from))
+        } else {
+            continue;
+        };
+        all.push((line, task, s.title().into(), t.map_or(s.since, |t| t.began), &s.id));
     }
-    if let Some((l, _)) = st.flash.as_ref().filter(|f| f.1 > std::time::Instant::now()) {
-        return Some(l.clone());
+    if let Some(f) = flash.filter(|f| all.iter().all(|a| a.4 != f.session)) {
+        all.push((f.line.clone(), None, f.title.clone(), now, &f.session));
     }
-    let (now, all) = (now(), || st.sessions.iter().filter(|s| s.phase == Phase::Working));
-    // The one that was asked last: the bar must not jump to and fro between two of them.
-    let s = all().max_by_key(|s| st.trails.get(&s.id).map_or(s.since, |t| t.began))?;
-    Some(Line { others: all().count() - 1, ..doing(s, st.trails.get(&s.id), now) })
+    // Whoever waits comes first, then those that were asked last. They do not change places with every step.
+    all.sort_by_key(|a| (a.0.tone != Tone::Wants, -a.3, a.4));
+    let more = all.len().saturating_sub(most);
+    all.truncate(most);
+    let alone = all.len() == 1;
+    let cell = |(line, task, name, ..): (Line, Option<String>, String, i64, &str)| {
+        let (top, below) = match task {
+            _ if !alone => (name, task.unwrap_or_else(|| line.words.clone())),
+            Some(t) => (t, line.words.clone()),
+            None => (line.words.clone(), name),
+        };
+        Cell { line, top, below, alone }
+    };
+    (all.into_iter().map(cell).collect(), more)
+}
+/// On a narrow screen there is room for one.
+pub fn most(ctx: Ctx) -> usize {
+    if ctx.w < 2000.0 {
+        1
+    } else {
+        2
+    }
 }
 /// The place for the words and the time. It does not change from step to step, so that the bar stands still.
-pub const ROOM: f32 = 250.0;
-pub fn draw(ui: &mut Ui, mut r: Rect, l: &Line) {
-    let c = ui.c;
-    let col = l.color(&c);
-    if l.others > 0 {
-        let more = format!("+{}", l.others);
-        let w = ui.p.measure(&more, 11.0, 600) + 12.0;
-        let chip = r.cut_right(w).center(w, 18.0);
-        ui.p.fill(chip, 9.0, c.track);
-        ui.center(&more, chip, 11.0, 600, c.text);
-        r.cut_right(7.0);
+pub fn room(cells: usize) -> f32 {
+    if cells > 1 {
+        188.0
+    } else {
+        250.0
     }
-    if !l.tail.is_empty() {
-        let w = ui.p.measure(&l.tail, 12.5, 400) + 1.0;
-        ui.right(&l.tail, r.cut_right(w), 12.5, 400, c.dim);
+}
+pub const MORE: f32 = 30.0;
+pub fn more(ui: &mut Ui, r: Rect, n: usize) {
+    let chip = r.center(26.0, 18.0);
+    ui.p.fill(chip, 9.0, ui.c.track);
+    ui.center(&format!("+{n}"), chip, 11.0, 600, ui.c.text);
+}
+pub fn draw(ui: &mut Ui, mut r: Rect, l: &Cell) {
+    let c = ui.c;
+    let col = l.line.color(&c);
+    if !l.line.tail.is_empty() {
+        let w = ui.p.measure(&l.line.tail, 12.5, 400) + 1.0;
+        ui.right(&l.line.tail, r.cut_right(w), 12.5, 400, c.dim);
         r.cut_right(8.0);
     }
-    ui.text(&l.words, r, 13.0, 600, col);
+    let below = if l.alone || l.line.tone == Tone::Plain { c.dim } else { col };
+    ui.text(&l.top, rect(r.x, 3.0, r.w, 18.0), 13.0, 600, if l.alone { col } else { c.text });
+    ui.text(&l.below, rect(r.x, 20.0, r.w, 16.0), 11.5, 400, below);
 }
-pub fn icon(ui: &Ui, r: Rect, l: &Line) {
-    ui.p.icon(l.glyph, r, 13.0, l.color(&ui.c));
+pub fn icon(ui: &Ui, r: Rect, l: &Cell) {
+    ui.p.icon(l.line.glyph, r, 14.0, l.line.color(&ui.c));
 }
 
 /// How high a line of the list in a card is.

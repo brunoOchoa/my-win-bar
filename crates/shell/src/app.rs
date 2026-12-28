@@ -1206,10 +1206,11 @@ impl App {
             }
             Msg::Trails(new) => {
                 for (id, t) in new {
-                    let old = self.st.trails.insert(id, t.clone());
+                    let old = self.st.trails.insert(id.clone(), t.clone());
                     // What was there before the first look is no news.
                     if let Some(n) = t.news.filter(|_| old.is_some_and(|o| o.told < t.told)) {
-                        self.flash(crate::views::steps::news(&n), 3);
+                        let title = self.st.sessions.iter().find(|s| s.id == id).map_or(String::new(), |s| s.title().into());
+                        self.flash(id, title, crate::views::steps::news(&n), 3);
                     }
                 }
                 self.dirty |= topic::LIMITS;
@@ -2187,7 +2188,7 @@ impl App {
             jobs::look_at_trails(&self.link, of);
         }
         let flash = self.st.flash.is_some();
-        self.st.flash = self.st.flash.take().filter(|f| f.1 > Instant::now());
+        self.st.flash = self.st.flash.take().filter(|f| f.until > Instant::now());
         // The time next to the step goes on.
         let seen = panel || self.visible && !self.game;
         if on && seen && (works || flash) {
@@ -2197,8 +2198,8 @@ impl App {
             self.after(Tick::Trails, if seen { 1000 } else { 5000 });
         }
     }
-    fn flash(&mut self, l: crate::views::steps::Line, secs: u64) {
-        self.st.flash = Some((l, Instant::now() + Duration::from_millis(secs * 1000 - 100)));
+    fn flash(&mut self, session: String, title: String, line: crate::views::steps::Line, secs: u64) {
+        self.st.flash = Some(crate::views::steps::Flash { session, title, line, until: Instant::now() + Duration::from_millis(secs * 1000 - 100) });
         self.dirty |= topic::LIMITS;
         self.after(Tick::Trails, 1000);
     }
@@ -2220,7 +2221,8 @@ impl App {
         self.heard.said.insert(n.session.clone(), (n.clone(), util::now()));
         if matches!(n.phase, Phase::Done | Phase::Failed) && self.st.cfg.ai.steps {
             let took = self.st.trails.get(&n.session).map_or(0, |t| util::now() - t.began);
-            self.flash(crate::views::steps::finished(n.phase == Phase::Done, took), 6);
+            let title = [&n.name, &n.project].into_iter().find(|t| !t.is_empty()).cloned().unwrap_or("Claude Code".into());
+            self.flash(n.session.clone(), title, crate::views::steps::finished(n.phase == Phase::Done, took), 6);
         }
         // Whatever it said before is over.
         self.st.stack.forget(&n.session);

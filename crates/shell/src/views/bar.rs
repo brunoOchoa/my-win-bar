@@ -106,8 +106,9 @@ fn detail(st: &State, i: Island) -> String {
             if !waits.is_empty() {
                 return waits.join(", ");
             }
-            if let Some(l) = super::steps::line(st) {
-                return l.words;
+            let (cells, _) = super::steps::cells(st, usize::MAX);
+            if !cells.is_empty() {
+                return cells.iter().map(|l| format!("{}: {}", l.top, l.below)).collect::<Vec<_>>().join(", ");
             }
             let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
             let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
@@ -403,24 +404,35 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let on = st.claude_waits().next().map(|_| smooth_core::color::rgb(if c.dark { 0x1c0d08 } else { 0xffffff }));
             let (text, dim) = (on.unwrap_or(c.text), on.unwrap_or(c.dim));
             let load = |v| on.unwrap_or(load_color(&c, v));
-            if let Some(l) = super::steps::line(st) {
+            let (cells, more) = super::steps::cells(st, super::steps::most(ctx));
+            if !cells.is_empty() {
                 // The ring stays where it is; what follows it makes way for the words.
                 f.x = (f.h - 24.0) / 2.0;
                 if let Some((_, w)) = on_bar(st).next() {
                     let v = w.used / 100.0;
+                    let works = cells.iter().any(|l| l.line.tone == super::steps::Tone::Plain);
                     f.add(24.0, |ui, r| {
                         ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, cfg.shown(v), load_color(&c, v), load_track(&c, v));
-                        if l.tone == super::steps::Tone::Plain {
+                        if works {
                             ui.p.circle(r.cx(), r.cy(), 2.6, c.accent);
                         }
                     });
-                    f.gap(5.0);
-                } else {
-                    f.gap(5.0);
                 }
-                f.add(18.0, |ui, r| super::steps::icon(ui, r, &l));
-                f.gap(6.0);
-                f.add(super::steps::ROOM, |ui, r| super::steps::draw(ui, r, &l));
+                for (i, l) in cells.iter().enumerate() {
+                    if i > 0 {
+                        f.gap(13.0);
+                        f.add(1.0, |ui, r| ui.p.fill(r.center(1.0, 18.0), 0.0, c.line));
+                        f.gap(6.0);
+                    }
+                    f.gap(6.0);
+                    f.add(18.0, |ui, r| super::steps::icon(ui, r, l));
+                    f.gap(8.0);
+                    f.add(super::steps::room(cells.len()), |ui, r| super::steps::draw(ui, r, l));
+                }
+                if more > 0 {
+                    f.gap(8.0);
+                    f.add(super::steps::MORE, |ui, r| super::steps::more(ui, r, more));
+                }
                 f.gap(15.0);
                 return;
             }
