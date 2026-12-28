@@ -45,6 +45,11 @@ impl App {
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
                     self.close(false);
                 }
+                if matches!(&m, Menu::App(id) if id == smooth_platform::apps::TEAMS) {
+                    // Without Teams there is nobody to tell.
+                    let runs = self.st.tray.iter().any(tray::of_teams) || !self.st.windows_on(smooth_platform::apps::TEAMS, 0).is_empty();
+                    self.st.presences = if runs { smooth_platform::apps::presences() } else { vec![] };
+                }
                 self.open_menu(What::Menu(m), at.monitor, at.x, at.y)
             }
             // It must not take the keyboard from whatever the screenshot is for.
@@ -130,6 +135,22 @@ impl App {
                 wins::activate(h);
             }
             Act::ShowDesktop => self.show_desktop(),
+            Act::Tile(room, how) => self.tile(room, how),
+            Act::TileNext => self.tile_next(),
+            Act::TileAll => self.tile_all(),
+            Act::TileBack => self.tile_back(),
+            Act::Room(id) => {
+                self.st.desk.room = id;
+                self.survey();
+            }
+            Act::Presence(p) => {
+                let link = self.link.clone();
+                smooth_platform::apps::set_presence(p, move || link.send(crate::jobs::Msg::NoPresence));
+            }
+            Act::Bring(h) => {
+                wins::bring(h);
+                self.after(Tick::Windows, 250);
+            }
             Act::CloseWindow(h) => {
                 wins::close(h);
                 self.st.wins.retain(|x| x.hwnd != h);

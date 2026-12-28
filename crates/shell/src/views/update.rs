@@ -8,9 +8,9 @@ use smooth_core::release::{Note, Release, Version};
 use smooth_core::{rect, Rect};
 
 const W: f32 = 440.0;
-const PAD: f32 = 22.0;
+use super::{BUTTON, INSET, PAD};
 const HEAD: f32 = 46.0;
-const FOOT: f32 = 38.0;
+const FOOT: f32 = BUTTON;
 /// The notes scroll when there are more than fit in here.
 const NOTES: f32 = 280.0;
 
@@ -42,16 +42,15 @@ fn trouble(st: &State, sh: &Shared) -> f32 {
 pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
     let notes = st.update.release.as_ref().map_or(0.0, |r| places(sh, r, W - 2.0 * PAD).1);
     let notes = if notes > 0.0 { notes.min(NOTES) + 16.0 } else { 0.0 };
-    (W, (PAD + HEAD + notes + trouble(st, sh) + 18.0 + FOOT + PAD - 4.0).min(ctx.h - 24.0))
+    (W, (PAD + HEAD + notes + trouble(st, sh) + INSET + FOOT + PAD).min(ctx.h - 24.0))
 }
 
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let u = &st.update;
     let mut a = ui.p.area().inset(PAD, PAD);
-    a.h += 4.0;
     let mut head = a.cut_top(HEAD);
-    ui.icon_button(rect(head.right() - 26.0, head.y - 4.0, 30.0, 30.0), g::CLOSE, tr("Close"), Act::Close);
+    ui.icon_button(rect(head.right() - 22.5, head.y - 5.0, 30.0, 30.0), g::CLOSE, tr("Close"), Act::Close);
     head.cut_right(34.0);
     mark(ui, head.cut_left(40.0).center(38.0, 38.0));
     head.cut_left(14.0);
@@ -67,7 +66,7 @@ pub fn draw(ui: &mut Ui) {
     ui.text(&sub, rect(head.x, head.y + 26.0, head.w, 18.0), 12.5, 400, c.dim);
 
     let mut foot = a.cut_bottom(FOOT);
-    a.cut_bottom(18.0);
+    a.cut_bottom(INSET);
     if let Stage::Failed(e) = &u.stage {
         let r = a.cut_bottom(trouble(st, ui.p.shared()));
         ui.para(e, rect(r.x, r.y + 16.0, r.w, r.h - 16.0), 12.5, c.bad);
@@ -80,7 +79,7 @@ pub fn draw(ui: &mut Ui) {
         }
         if !u.busy() {
             let label = tr("All changes");
-            let w = ui.p.measure(label, 13.0, 600) + 26.0;
+            let w = ui.p.measure(label, 12.0, 600) + 26.0;
             // The words, not the invisible button, line up with what is above.
             foot.x -= 13.0;
             foot.w += 13.0;
@@ -98,17 +97,17 @@ pub fn draw(ui: &mut Ui) {
         let done = r.w * v;
         for (x, w, back, ink) in [(done, r.w - done, c.track, c.text), (0.0, done, c.accent, c.on_accent)] {
             ui.p.clip(rect(r.x + x, r.y, w, r.h));
-            ui.p.fill(r, 14.0, back);
-            ui.center(label, r, 13.0, 600, ink);
+            ui.p.fill(r, FOOT / 2.0, back);
+            ui.center(label, r, 12.0, 600, ink);
             ui.p.unclip();
         }
-        ui.spot(r, label, 14.0, Act::None).glow = None;
+        ui.spot(r, label, FOOT / 2.0, Act::None).glow = None;
         return;
     }
     let mut last = |label: &str, kind, act| {
-        let w = (ui.p.measure(label, 13.0, 600) + 36.0).max(92.0);
+        let w = (ui.p.measure(label, 12.0, 600) + 36.0).max(92.0);
         ui.button(foot.cut_right(w), None, label, kind, act);
-        foot.cut_right(6.0);
+        foot.cut_right(super::GAP);
     };
     if newer {
         last(if matches!(u.stage, Stage::Failed(_)) { tr("Try again") } else { tr("Update now") }, Kind::Primary, Act::Update);

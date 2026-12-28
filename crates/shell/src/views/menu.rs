@@ -4,6 +4,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_core::i18n::tr;
+use smooth_core::presence::Presence;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
 use smooth_core::stash::StashKind;
@@ -13,6 +14,8 @@ struct Item {
     label: String,
     act: Act,
     bad: bool,
+    /// The keys that do the same.
+    keys: &'static str,
 }
 const ROW: f32 = 34.0;
 const GAP: f32 = 9.0;
@@ -21,6 +24,17 @@ const QUESTION: char = ' ';
 /// Leaves the place of the icon empty.
 const NONE: char = '\0';
 
+fn say(p: Presence) -> &'static str {
+    match p {
+        Presence::Available => tr("Available"),
+        Presence::Busy => tr("Busy"),
+        Presence::DoNotDisturb => tr("Do not disturb"),
+        Presence::BeRightBack => tr("Be right back"),
+        Presence::Away => tr("Appear away"),
+        Presence::Offline => tr("Appear offline"),
+        Presence::Reset => tr("Reset status"),
+    }
+}
 /// Names what the uninstaller belongs to, which may be more than the app that was clicked.
 pub fn question(st: &State, id: &str) -> String {
     let name = match st.app(id).map(|a| &a.remove) {
@@ -30,8 +44,8 @@ pub fn question(st: &State, id: &str) -> String {
     tr("Uninstall {}?").replace("{}", &name)
 }
 fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
-    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
-    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
+    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false, keys: "" });
+    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true, keys: "" });
     match m {
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
@@ -39,6 +53,10 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             let open = windows > 0;
             let game = id.starts_with("steam:");
             let mut v = vec![];
+            if id == smooth_platform::apps::TEAMS && !st.presences.is_empty() {
+                v.extend(st.presences.iter().map(|p| i(NONE, say(*p), Act::Presence(*p))));
+                v.push(None);
+            }
             if open && !game {
                 v.push(i(g::ADD, tr("New window"), Act::NewWindow(id.clone())));
             } else if !open {
@@ -80,7 +98,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
-            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
+            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false, keys: "" };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::File(path) => {
@@ -100,6 +118,19 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 None,
                 i(g::CLOSE, tr("Quit"), Act::Quit),
             ]);
+            v
+        }
+        Menu::Windows => {
+            let on = st.cfg.general.win_key;
+            let with = |glyph, label: &str, act, keys| Some(Item { glyph, label: label.into(), act, bad: false, keys: if on { keys } else { "" } });
+            let mut v = vec![with(g::APPS, tr("Arrange this screen"), Act::TileNext, "Ctrl+Win+G")];
+            if st.displays.len() > 1 {
+                v.push(i(g::SCREEN, tr("Arrange all screens"), Act::TileAll));
+            }
+            if !st.desk.back.is_empty() {
+                v.push(with(g::UNDO, tr("Undo"), Act::TileBack, "Ctrl+Win+Z"));
+            }
+            v.extend([i(g::HIDE, tr("Show desktop"), Act::ShowDesktop), None, i(g::SETTINGS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar)))]);
             v
         }
         Menu::Language => {
@@ -161,7 +192,10 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let v = items(st, ctx.monitor, m);
-    let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
+    let w = v.iter().flatten().map(|i| {
+        sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 }
+            + if i.keys.is_empty() { 0.0 } else { sh.measure(i.keys, 11.5, 400, None).0 + 24.0 }
+    });
     let w = w.fold(120.0, f32::max).min(320.0);
     (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { ROW } else { GAP }).sum::<f32>() + 14.0)
 }
@@ -180,14 +214,25 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
             continue;
         }
+        let presence = if let Act::Presence(p) = i.act { Some(p) } else { None };
         ui.spot(r, &i.label, 11.0, i.act);
         let mut q = r.inset(11.0, 0.0);
         let col = if i.bad { c.bad } else { c.text };
         let place = q.cut_left(16.0);
-        if i.glyph != NONE {
+        if let Some(p) = presence {
+            if p == Presence::Reset {
+                ui.p.icon(g::RESTART, place, 14.0, c.dim);
+            } else {
+                presence_sign(ui.p, &c, place.center(11.0, 11.0), p);
+            }
+        } else if i.glyph != NONE {
             ui.p.icon(i.glyph, place, 14.0, if i.bad { c.bad } else { c.dim });
         }
         q.cut_left(12.0);
+        if !i.keys.is_empty() {
+            let w = ui.p.measure(i.keys, 11.5, 400) + 2.0;
+            ui.right(i.keys, q.cut_right(w), 11.5, 400, c.dim);
+        }
         ui.text(&i.label, q, 13.0, 400, col);
     }
 }

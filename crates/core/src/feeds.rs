@@ -26,6 +26,25 @@ pub fn towns(json: &str) -> Vec<Town> {
         .collect()
 }
 
+/// `From - Heavy Is the Head (4x8)` as Stremio names an episode: the series, and that it is one. A film is only its name.
+pub fn show(title: &str) -> (String, bool) {
+    let episode = title
+        .trim()
+        .strip_suffix(')')
+        .and_then(|t| t.rsplit_once('('))
+        .filter(|(_, n)| n.split_once('x').is_some_and(|(s, e)| [s, e].iter().all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))));
+    match episode {
+        Some((name, _)) => (name.split_once(" - ").map_or(name, |n| n.0).trim().into(), true),
+        None => (title.trim().into(), false),
+    }
+}
+/// The poster in Stremio's catalogue of what has exactly this name. Another one would be worse than none.
+pub fn poster(json: &str, name: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let one = v["metas"].as_array()?.iter().find(|m| m["name"].as_str().is_some_and(|n| n.to_lowercase() == name.to_lowercase()))?;
+    one["poster"].as_str().filter(|p| p.starts_with("https://")).map(str::to_string)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sky {
     Clear,
@@ -139,6 +158,16 @@ pub fn vdf<'a>(text: &'a str, key: &str) -> Vec<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn posters_by_their_exact_name() {
+        assert_eq!(show("From - Heavy Is the Head (4x8)"), ("From".into(), true));
+        assert_eq!(show("Dune (Part x Two)"), ("Dune (Part x Two)".into(), false));
+        assert_eq!(show("Heat"), ("Heat".into(), false));
+        let json = r#"{"metas":[{"name":"From Scratch","poster":"https://a/1"},{"name":"FROM","poster":"https://a/2"}]}"#;
+        assert_eq!(poster(json, "From").as_deref(), Some("https://a/2"));
+        assert_eq!(poster(json, "Fro"), None);
+        assert_eq!(poster("", "From"), None);
+    }
     #[test]
     fn picks_a_london() {
         let t = towns(

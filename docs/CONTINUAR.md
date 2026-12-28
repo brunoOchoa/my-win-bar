@@ -36,25 +36,37 @@ A barra fica embaixo, com espaço reservado, e só no monitor principal. Os outr
 - [x] Abrir junto com o Windows: chave `Run` do usuário, valor `Smooth`, com `--home` apontando para `target\dados` (`start_line` em `install.rs`).
   Falta ver em uma entrada de verdade no Windows. Usa `target\fast\smooth.exe`: um `cargo clean` apaga o programa e os dados.
 
-## Tarefa conjunta: as mesmas medidas em todos os painéis
-Pedida pelo dono do projeto em 28 de dezembro de 2026, depois de acertar os painéis do Claude. Fazer todos de uma vez, comparando as imagens
-antes e depois. As constantes já existem em `crates/shell/src/views/mod.rs` e `views/widgets.rs`.
+## As medidas de todos os painéis (feito)
+Pedidas pelo dono do projeto em 28 de dezembro de 2026 e aplicadas no mesmo dia. As constantes estão em `crates/shell/src/views/mod.rs`.
 
 | O quê | Medida | Onde está |
 |---|---|---|
-| Margem do painel | 18 nos quatro lados | `PAD` (quick e switcher ainda usam 16; update usa 22) |
+| Margem do painel | 18 nos quatro lados | `PAD` |
+| Título do painel, com o ar embaixo | 32 | `TITLE` |
+| Nome de uma parte sem botão | 36, com o texto no meio | `SECTION` |
 | Entre cartões, opções e botões | 8 | `GAP` |
 | Dentro do cartão, até a borda | 14 nos quatro lados | `INSET` |
 | Cartão que começa e termina em texto | 8 em cima e 10 embaixo, que o olho vê como 14 | `ABOVE`, `BELOW` |
 | Título de uma parte (como "Sessões") | 12 em cima e 12 embaixo do botão | `AIR` |
 | Altura dos botões, também dos redondos | 26, com letra 12 | `BUTTON` |
-| Canto do cartão | 22 | `Ui::card` |
+| Altura de escolhas, abas e caixas de texto | 36 (30 dentro de um cartão dos ajustes) | `CONTROL` |
+| Canto do cartão | 22 | `CARD` |
 | Canto de opções e caixas de texto | 12 | `FIELD` |
 | Letras | título 15, nome 13 a 13,5, texto 12 a 13, apoio 11,5 | |
 
 Regras: a borda direita de ícones, números e botões cai na mesma linha; textos lado a lado usam o mesmo tamanho; medir em `--render` com
-`scale=2`. Painéis que faltam: memória, processador, rede, som, Wi-Fi e Bluetooth, clima, mídia, início, área de transferência, ajustes,
-avisos, Alt+Tab e atualização.
+`scale=2`. Ficaram com medidas próprias, de propósito: o Alt+Tab e as prévias de janelas (não têm cartões), a primeira abertura, os menus e a foto da tela.
+
+## Planos à espera do dono do projeto (28 de dezembro de 2026)
+**Janelas.** Feito: a parte da barra, o painel com mapa por monitor, os desenhos de arrumação, a troca arrastando, Desfazer, o menu do botão direito,
+Ctrl+Win+G (arruma, e de novo muda o desenho) e Ctrl+Win+Z (desfaz). Soltar uma janela no nome de outro monitor a leva para lá. Testado com janelas de
+teste nos três monitores. Falta ver em uso com janelas do usuário. Imagens aprovadas em `design/janelas`. Ficou para depois:
+1. Guardar arrumações com nome, com os aplicativos de cada lugar.
+2. Só se fizer falta: manter arrumado sozinho quando uma janela abre ou fecha. Começa desligado.
+
+**Status do Teams.** Feito: mudar pelo botão direito do ícone (o dono do projeto confirmou que muda) e a bolinha no ícone da barra. Conferidos com o ícone
+de verdade: disponível, ocupado (numa foto) e o sininho. Falta ver ausente, não perturbe e offline.
+**Capa do Stremio.** Feito: o cartaz vem do catálogo público do Stremio, pelo nome exato. Falta ver com um filme.
 
 ## Depois
 1. ~~Visual Fumê: cores, tamanhos menores, bordas mais redondas.~~ Feito. As cores estão em `Palette::new` (`crates/shapes/src/color.rs`), os cantos em

@@ -34,10 +34,6 @@ impl Effect {
         // Deviation, optimisation (balanced), border (hard: no transparent edge creeping in).
         Effect { id: CLSID_D2D1GaussianBlur, values: vec![Value::F32(sigma), Value::U32(1), Value::U32(1)], sources: vec![source] }.into()
     }
-    /// `source` where `mask` is not transparent.
-    pub fn within(source: IGraphicsEffectSource, mask: IGraphicsEffectSource) -> IGraphicsEffect {
-        Effect { id: CLSID_D2D1AlphaMask, values: vec![], sources: vec![source, mask] }.into()
-    }
 }
 
 impl IGraphicsEffect_Impl for Effect_Impl {

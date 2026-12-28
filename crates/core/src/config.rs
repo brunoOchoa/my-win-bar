@@ -98,6 +98,8 @@ pub enum Island {
     Status,
     Pill,
     Apps,
+    /// All that is open, and ways to share the screen among it.
+    Windows,
     Memory,
     Cpu,
     Disk,
@@ -115,6 +117,7 @@ impl Island {
         Island::Status,
         Island::Pill,
         Island::Apps,
+        Island::Windows,
         Island::Memory,
         Island::Cpu,
         Island::Disk,
@@ -292,6 +295,8 @@ pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
     pub clipboard: bool,
+    /// Ask Stremio's catalogue for the poster of what plays in Stremio, which does not hand it out.
+    pub posters: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -376,7 +381,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Windows, Ai],
             all_screens: true,
             screens: vec![],
             apps_on: AppsOn::Everywhere,
@@ -423,7 +428,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true }
+        Self { github: String::new(), calendars: vec![], clipboard: true, posters: true }
     }
 }
 

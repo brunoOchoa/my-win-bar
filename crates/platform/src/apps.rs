@@ -2,6 +2,7 @@
 use crate::image::{self, Pixels};
 use crate::util::{reg_bytes, reg_keys, reg_text, reg_u32, take};
 use crate::Post;
+use smooth_core::presence::Presence;
 use smooth_core::removal::{self, Entries, Entry, Remove};
 use smooth_core::tasks::Shortcut;
 use std::path::{Path, PathBuf};
@@ -363,6 +364,28 @@ pub fn launch(id: &str, admin: bool) -> bool {
         return crate::util::run(&format!("shell:AppsFolder\\{id}"), "", true);
     }
     crate::util::run(&if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") }, "", admin)
+}
+
+pub const TEAMS: &str = "MSTeams_8wekyb3d8bbwe!MSTeams";
+/// What Teams lets its user be from the menu of its icon. The name of the file is what Windows makes of `TEAMS`.
+pub fn presences() -> Vec<Presence> {
+    let Some(dir) = std::env::var_os("APPDATA") else { return vec![] };
+    let file = Path::new(&dir).join(r"Microsoft\Windows\Recent\CustomDestinations\d67eec451f4b0a17.customDestinations-ms");
+    std::fs::read(file).map(|b| Presence::offered(&b)).unwrap_or_default()
+}
+/// The same as a click in that menu. `failed` is called on another thread.
+pub fn set_presence(p: Presence, failed: impl FnOnce() + Send + 'static) {
+    std::thread::spawn(move || unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let tell = || -> Result<u32> {
+            let m: IApplicationActivationManager = CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_ALL)?;
+            m.ActivateApplication(&HSTRING::from(TEAMS), &HSTRING::from(p.argument()), AO_NONE)
+        };
+        if tell().is_err() {
+            failed();
+        }
+        CoUninitialize();
+    });
 }
 
 /// What is pinned to the Windows taskbar, in its order.

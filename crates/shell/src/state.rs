@@ -68,6 +68,7 @@ pub enum Menu {
     Uninstall(String),
     File(String),
     Bar,
+    Windows,
     Power,
     /// The languages to choose from.
     Language,
@@ -176,6 +177,18 @@ pub enum Act {
     Window(isize),
     ShowDesktop,
     CloseWindow(isize),
+    /// Share a screen among its windows in this way.
+    Tile(isize, smooth_core::tile::Tiling),
+    /// The screen somebody works on; all of them; as it was before.
+    TileNext,
+    TileAll,
+    TileBack,
+    /// Show another screen on the map.
+    Room(isize),
+    /// What Teams says about its user.
+    Presence(smooth_core::presence::Presence),
+    /// Give a minimised window its place back.
+    Bring(isize),
     Media(os::media::Cmd),
     Timer(i64),
     Focus,
@@ -519,6 +532,13 @@ pub struct State {
     pub bars: usize,
     /// All the screens, with their names. The main one comes first.
     pub displays: Vec<(os::util::Named, os::util::Monitor)>,
+    pub desk: crate::desk::Desk,
+    /// What Teams offers its user to be, as of the last time its menu opened.
+    pub presences: Vec<smooth_core::presence::Presence>,
+    /// What it says now, as far as its icon shows it.
+    pub teams: Option<smooth_core::presence::Sign>,
+    /// The poster of what Stremio plays, by its name.
+    pub poster: Option<(String, Option<Arc<Pixels>>)>,
     pub claude_ready: bool,
     /// Its hooks are there and lead to this copy.
     pub claude_hooked: bool,
@@ -612,6 +632,10 @@ impl State {
             main: 0,
             bars: 1,
             displays: vec![],
+            desk: Default::default(),
+            presences: vec![],
+            teams: None,
+            poster: None,
             claude_ready: false,
             claude_hooked: false,
             autostart: false,

@@ -47,7 +47,8 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
   se ela ainda esperar quando o usuário sai dessa janela, o aviso vem nessa hora (`left_waiting`).
 - Perguntas (`AskUserQuestion`) também se respondem no painel: o `PermissionRequest` traz as opções (`Ask::questions`), `Picks` guarda a escolha,
   e a resposta vai num arquivo `.answer` em `claude-news` que o hook devolve em `updatedInput.answers`. Escrever texto livre só no Claude.
-- Medidas dos painéis do Claude: `GAP` (entre coisas), `INSET` (margem do cartão), `BUTTON` (altura) e `FIELD` (canto), em `views/mod.rs`. Use essas.
+- Medidas de todos os painéis, em `views/mod.rs`: `PAD` (margem do painel), `TITLE` e `SECTION` (títulos), `GAP` (entre coisas), `INSET` (margem do
+  cartão), `BUTTON` e `CONTROL` (alturas), `FIELD` e `CARD` (cantos). Use essas. Ícone no fim de uma linha é `ui.end_button`: o desenho acaba na linha.
 - O hook do pedido **continua vivo** quando a resposta vem do aplicativo Claude. Quem mostra que ela veio é a conversa (`claude::settled`,
   linhas `call-started` e `tool_result`, formato não documentado). Comando que não cabe inteiro no cartão não ganha o botão Permitir.
 - Contexto da sessão: os tokens da última resposta, lidos do fim da conversa; o tamanho da janela vem dos hooks e fica em `claude-models.json`.
@@ -62,13 +63,39 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
   cada conversa só visitada; `Session::counts` tira essas, as paradas há mais de 1 h e as que o usuário tirou da lista (`Heard::gone`, até
   fazerem algo novo). O clique usa `claude://code/continue?session=local_…`, endereço do aplicativo Claude que não está na documentação:
   pode mudar.
-- Temas: Líquido (`Liquid`, vidro transparente de borda acesa), Fumê (`Dark`), Preto (`Black`) e Claro (`Light`). O "como o Windows" saiu.
+- Temas: Líquido (`Liquid`, vidro transparente e chapado de borda fina), Fumê (`Dark`), Preto (`Black`) e Claro (`Light`). O "como o Windows" saiu.
   O desfoque ao vivo do Windows é forte e não dá para reduzir. Por isso o Líquido tem o seu, na barra e nos painéis: `crates/compose/src/behind.rs`
   junta imagens vivas da área de trabalho e das janelas que estão sob o vidro (`wins::below`), e o borrado é o `blur` da paleta (`Backdrop::Clear`).
   Usa partes do Windows sem documentação; se faltarem, volta ao vidro do Windows (`Backdrop::Live`), que os outros temas ainda usam.
-  O Líquido também escurece o claro (`slope`). A borda é quase nada (`rim`); a luz fina em cima e embaixo é do `gloss_pixels`, e a distorção das
-  beiradas são duas cópias ampliadas do fundo que só aparecem ali (`Glass::bent`, `bend_pixels`). A gota não tem distorção; ela entra aos poucos depois.
+  O dono quer **chapado e reto**: uma cor só, sem brilho, sem degradê e sem distorção nas beiradas (já foi tentado, e ele não gostou). O que diz que é
+  vidro é uma linha fina em volta (`rim`; nos cartões, `Ui::edge`). Pinte cartões com `ui.plate`, barras com `ui.tube` e bolinhas com `ui.knob`.
+  O Windows guarda o borrado no tamanho em que o viu primeiro: por isso `Glass::cover` o pede já no tamanho final.
+  O Líquido também escurece o claro (`slope`).
+- A gota tem de terminar **igual** ao painel parado: cantos exatos (`even` e `snap` em `goo`, com teste) e as cores que cada um tem no fim (`tint` em
+  `compose/src/goo.rs`). Nada pode aparecer só depois dela.
 - A sombra é oca (`shadow_pixels`): nada de preto por baixo do vidro, senão ele aparece quando o vidro some ou estica.
+
+## Janelas
+- A conta dos lugares está em `core/src/tile.rs` (com testes); mover, conferir e devolver, em `platform/src/wins.rs` (`put`, `settle`, `remember`,
+  `put_back`); o que o programa sabe, em `shell/src/desk.rs`; o painel, em `views/desk.rs`; arrastar no mapa, em `input.rs`.
+- Os programas mudam de tamanho com atraso: por isso cada janela é olhada de novo três vezes (`LOOKS`). As de administrador ficam onde estão, e as de
+  tamanho mínimo grande podem cobrir a vizinha.
+- As imagens vivas ficam por cima de tudo que pintamos: só as tem quem não está coberto, e enquanto se arrasta o mapa mostra ícones.
+- Levar para outro monitor (`hand_over`): se um dos dois está arrumado, ele é arrumado de novo; senão a janela chega no centro, do mesmo tamanho. Perto
+  dos nomes dos monitores, o que se carrega desce para baixo do ponteiro (`Cargo::low`), para não tapar o nome.
+- As janelas vão animadas (`wins::glide`): uma linha de execução por janela, que espera o programa desenhar cada passo. É a exceção à regra de que quem
+  move é o compositor, porque ele não move janelas dos outros. O mapa anda junto (`Desk::slide`, `Tick::Slide`), com ícones no lugar das imagens vivas.
+- Com `SMOOTH_TEST` só se arrumam janelas com `smooth-test` no título. Teste assim, nunca com as janelas de quem está usando o PC.
+- Ferramentas de captura de tela não contam como tela cheia (`fullscreen`), senão a barra sai durante o print.
+
+## Status do Teams
+- O Teams entrega ao Windows as opções do menu do seu ícone; nós as lemos do arquivo da lista (`CustomDestinations`) e as chamamos com os mesmos
+  argumentos (`--set-presence-to-busy`). O formato não é documentado: se mudar, as opções somem do menu. Nunca mude o status do usuário em testes.
+- O status de agora só existe como desenho no ícone da bandeja (`Presence::on_icon`, pelas cores). Com novidade, o Teams põe um sininho vermelho no lugar:
+  aí o status não se sabe, e nós mostramos o sininho também.
+
+## Capa do que toca
+- O Stremio não entrega a capa. Pelo nome, `jobs::poster` a busca em `v3-cinemeta.strem.io` (só para o Stremio; desliga em `feeds.posters`).
 
 ## Regras
 - A barra do Windows sempre tem de voltar. Durante o trabalho, use `--try` (é o que `testar.cmd` faz).

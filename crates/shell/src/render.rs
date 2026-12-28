@@ -252,6 +252,34 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Windows(id.into())
         }
         "carried" => What::Carried(61),
+        "desk" | "desk-slide" | "desk-messy" | "desk-upright" | "desk-swap" => {
+            use crate::desk::{Room, Stand, Tiled};
+            let area = [rect(0.0, 0.0, 2560.0, 1440.0), rect(5.0, -1440.0, 2560.0, 1440.0), rect(-1080.0, -760.0, 1080.0, 1920.0)];
+            st.desk.rooms =
+                [tr("Main"), tr("Above"), tr("Left")].into_iter().zip(area).enumerate().map(|(i, (n, a))| Room { id: i as isize + 1, name: n.into(), area: a, work: a, scale: 1.0 }).collect();
+            let room = if name == "desk-upright" { 2 } else { 0 };
+            st.desk.room = room as isize + 1;
+            let all: Vec<isize> = st.wins.iter().filter(|w| !w.minimized).map(|w| w.hwnd).take(4).collect();
+            let how = smooth_core::tile::Tiling::options(all.len(), room == 2)[0];
+            let mut at: Vec<_> = how.slots(all.len(), room == 2).into_iter().map(|s| smooth_core::tile::place(s, area[room], 8.0)).collect();
+            if name == "desk-messy" {
+                at = [(1280.0, 60.0, 1180.0, 830.0), (330.0, 320.0, 1330.0, 950.0), (920.0, 430.0, 1130.0, 860.0), (100.0, 70.0, 1280.0, 890.0)].map(|r| rect(r.0, r.1, r.2, r.3)).to_vec();
+            } else {
+                st.desk.tiled.insert(st.desk.room, Tiled { how, wins: vec![] });
+                st.desk.back.push(vec![]);
+            }
+            st.desk.stands = all.iter().zip(at).map(|(h, at)| Stand { hwnd: *h, room: st.desk.room, at, moves: true }).collect();
+            if name == "desk-slide" {
+                let ways = st.desk.stands.iter().rev().zip(&st.desk.stands).map(|(a, b)| (b.hwnd, a.at, b.at)).collect();
+                st.desk.slide = Some(crate::desk::Slide { since: std::time::Instant::now() - std::time::Duration::from_secs(20), time: std::time::Duration::from_secs(100), ways });
+            }
+            if name == "desk-swap" {
+                st.desk.swap = Some((all[0], Some(all[2])));
+                st.desk.into = Some(2);
+            }
+            What::Widget(Island::Windows)
+        }
+        "menu-windows" => What::Menu(Menu::Windows),
         "quick" => What::Quick(Quick::Main),
         "tray-quick" | "tray-pins" | "tray-bar" => {
             for (id, label) in [
@@ -301,6 +329,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
+        "menu-teams" => {
+            st.presences = smooth_core::presence::Presence::ALL.into();
+            What::Menu(Menu::App(smooth_platform::apps::TEAMS.into()))
+        }
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
@@ -605,7 +637,7 @@ fn demo(skin: Skin, wall: Option<&str>, accent: Option<Color>) -> State {
         Skin::Light => Theme::Light,
     };
     cfg.general.name = "Ada".into();
-    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk, Island::ShowDesktop];
+    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Windows, Island::Ai, Island::Disk, Island::ShowDesktop];
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
@@ -705,7 +737,7 @@ fn demo(skin: Skin, wall: Option<&str>, accent: Option<Color>) -> State {
         muted: false,
         device: "a".into(),
         devices: vec![dev("a", "Headphones", true), dev("b", "Desk speakers", false)],
-        sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
+        sessions: vec![ses(r"C:\Windows\explorer.exe", 1.0, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
     let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery };

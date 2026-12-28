@@ -76,7 +76,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
             ui.p.fill(a, a.h / 2.0, c.warn);
         }
         let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
-        s.alt = Act::Open(What::Menu(Menu::Bar));
+        s.alt = Act::Open(What::Menu(if i == Island::Windows { Menu::Windows } else { Menu::Bar }));
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
@@ -95,6 +95,7 @@ fn detail(st: &State, i: Island) -> String {
     match i {
         Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
         Island::Cpu => percent(s.cpu),
+        Island::Windows => super::desk::count(st),
         Island::Disk => s.disks.first().map_or(String::new(), |d| match st.cfg.bar.disk {
             DiskShows::Free => format!("{}: {}", d.letter, tr("{} free").replace("{}", &bytes(d.free))),
             DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
@@ -139,6 +140,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
+        Island::Windows => w("Open windows"),
         Island::Memory => w("Memory"),
         Island::Cpu => w("Processor"),
         Island::Disk => w("Disks"),
@@ -340,6 +342,17 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.gap(6.0);
             f.sized(&bytes(s.mem_used), &bytes(s.mem_total), 12.5, 400, c.dim);
         }
+        Island::Windows => {
+            // A screen that is shared: a large window and two small ones.
+            f.add(17.0, |ui, r| {
+                let r = r.center(16.0, 14.0);
+                for q in [rect(r.x, r.y, 8.5, 14.0), rect(r.x + 10.5, r.y, 5.5, 6.0), rect(r.x + 10.5, r.y + 8.0, 5.5, 6.0)] {
+                    ui.p.stroke(q, 2.0, 1.4, c.dim);
+                }
+            });
+            f.gap(8.0);
+            f.sized(&st.wins.len().to_string(), "8", 13.0, 600, c.text);
+        }
         Island::Cpu => {
             let v = st.stats.cpu;
             f.icon(g::CPU, 15.0, c.dim);
@@ -496,7 +509,10 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let icon = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
             let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
             let draw = match ui.st.icon(key) {
-                Some(b) => Drawn::Icon(b, 1.0),
+                Some(b) => match st.teams.filter(|_| t.id == smooth_platform::apps::TEAMS) {
+                    Some(p) => Drawn::Signed(b, p),
+                    None => Drawn::Icon(b, 1.0),
+                },
                 None => Drawn::Letter(name),
             };
             ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
@@ -608,7 +624,7 @@ fn pill(f: &mut Flow, st: &State) {
                 let r = r.center(28.0, 28.0);
                 match &st.cover {
                     Some(k) => ui.p.image(&k.1, r, 14.0, 1.0),
-                    None => ui.picture(&IconRef::App(t.app.clone()), r),
+                    None => ui.picture(&IconRef::App(super::home::player_app(st, &t.app)), r),
                 }
             });
             f.gap(10.0);
@@ -724,8 +740,7 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(12.0);
             f.add(130.0, |ui, r| {
                 let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);
-                ui.p.fill(b, 3.0, c.track);
-                ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent);
+                ui.tube(b, v, c.accent, c.track);
             });
             f.gap(12.0);
             f.sized(&percent(v), "100%", 13.0, 600, c.text);
@@ -773,7 +788,7 @@ pub fn code(ui: &mut Ui) {
     let mut x = row.cx() - total / 2.0;
     for (i, ch) in k.digits.chars().enumerate() {
         let r = rect(x, row.y, w, row.h);
-        ui.p.fill(r, 17.0, if k.copied { c.good.alpha(0.22) } else { c.card });
+        ui.plate(r, 17.0, if k.copied { c.good.alpha(0.22) } else { c.card });
         ui.center(&ch.to_string(), r, 28.0, 600, if k.copied { c.good } else { c.text });
         x += w + if i + 1 == half { mid } else { gap };
     }

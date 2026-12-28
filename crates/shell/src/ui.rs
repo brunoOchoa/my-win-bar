@@ -3,6 +3,7 @@
 use crate::state::*;
 use smooth_compose::{Align, Bitmap, Painter, TextStyle};
 use smooth_core::color::{Color, Palette};
+use smooth_core::presence::{Presence, Sign};
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
@@ -20,6 +21,7 @@ pub mod g {
     pub const POWER: char = '\u{E7E8}';
     pub const LOCK: char = '\u{E72E}';
     pub const MOON: char = '\u{E708}';
+    pub const UNDO: char = '\u{E7A7}';
     pub const RESTART: char = '\u{E777}';
     pub const SIGN_OUT: char = '\u{F3B1}';
     pub const PLAY: char = '\u{F5B0}';
@@ -136,6 +138,8 @@ pub struct Sprite {
 #[derive(Clone)]
 pub enum Drawn {
     Icon(Rc<Bitmap>, f32),
+    /// With what Teams says about its user in the corner.
+    Signed(Rc<Bitmap>, Sign),
     /// Name to take a letter from while there is no icon.
     Letter(String),
     Dot(Color),
@@ -148,6 +152,7 @@ impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
         match (self, o) {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
+            (Drawn::Signed(a, x), Drawn::Signed(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) => true,
@@ -240,18 +245,45 @@ impl<'a, 'p> Ui<'a, 'p> {
         self.p.text(s, rect(r.x, r.y, r.w, h.min(r.h) + 1.0), TextStyle { size, weight: 400, align: Align::Left, color, wrap: true });
         h
     }
-    /// On clear glass, what lies on it is glass as well.
+    /// Clear glass is told by thin lines: what lies on it has one too.
+    pub fn clear(&self) -> bool {
+        self.c.blur > 0.0
+    }
+    pub fn card(&mut self, r: Rect) {
+        self.plate(r, crate::views::CARD, self.c.card);
+    }
+    /// The line around something that lies on clear glass.
     pub fn edge(&self, r: Rect, radius: f32) {
-        if self.c.gloss >= 1.0 {
-            let w = |a| Color::WHITE.alpha(a);
-            // The light ends within the corners, however high it is.
-            let k = (radius * 0.7 / r.h.max(1.0)).min(0.45);
-            self.p.stroke_down(r, radius, 1.0, &[(0.0, w(0.24)), (k, w(0.07)), (1.0 - k, w(0.05)), (1.0, w(0.15))]);
+        if self.clear() {
+            self.p.stroke(r, radius, 1.0, Color::WHITE.alpha(0.1));
         }
     }
-    pub fn card(&self, r: Rect) {
-        self.p.fill(r, 22.0, self.c.card);
-        self.edge(r, 22.0);
+    /// Something flat that lies on the glass.
+    pub fn plate(&mut self, r: Rect, radius: f32, col: Color) {
+        self.p.fill(r, radius, col);
+        self.edge(r, radius);
+    }
+    /// A line with as much in it as `v` says.
+    pub fn tube(&mut self, r: Rect, v: f32, col: Color, track: Color) {
+        let q = r.h / 2.0;
+        self.p.fill(r, q, track);
+        if v > 0.0 {
+            self.p.fill(rect(r.x, r.y, (r.w * v.min(1.0)).max(r.h), r.h), q, col);
+        }
+    }
+    /// What a slider or a switch is held by.
+    pub fn knob(&self, x: f32, y: f32, radius: f32, col: Color) {
+        self.p.circle(x, y, radius, if self.clear() { Color::WHITE } else { col });
+    }
+    /// The name of a part, as far from what is above it as from what is below.
+    pub fn section(&self, a: &mut Rect, s: &str) {
+        self.text(s, a.cut_top(crate::views::SECTION), 12.5, 600, self.c.dim);
+    }
+    /// A sign at the end of a row. The sign ends where the row does, the round place around it goes a little further.
+    pub fn end_button(&mut self, row: &mut Rect, glyph: char, label: &str, act: Act) -> &mut Spot {
+        let r = rect(row.right() - 22.5, row.cy() - 15.0, 30.0, 30.0);
+        row.cut_right(30.0);
+        self.icon_button(r, glyph, label, act)
     }
     /// Make an area clickable.
     pub fn spot(&mut self, r: Rect, label: &str, glow: f32, act: Act) -> &mut Spot {
@@ -306,15 +338,13 @@ impl<'a, 'p> Ui<'a, 'p> {
         let t = rect(r.right() - pad - 42.0, r.cy() - 12.0, 42.0, 24.0);
         self.p.fill(t, 12.0, if on { self.c.accent } else { self.c.track });
         let x = if on { t.right() - 12.0 } else { t.x + 12.0 };
-        self.p.circle(x, t.cy(), 8.5, if on { self.c.on_accent } else { self.c.dim });
+        self.knob(x, t.cy(), 8.5, if on { self.c.on_accent } else { self.c.dim });
     }
     /// A thick slider with an icon inside.
     pub fn slider(&mut self, r: Rect, value: f32, glyph: Option<char>, label: &str, slide: Slide) {
         let v = value.clamp(0.0, 1.0);
         let q = r.h / 2.0;
-        self.p.fill(r, q, self.c.track);
-        let fill = rect(r.x, r.y, (r.h + (r.w - r.h) * v).max(r.h), r.h);
-        self.p.fill(fill, q, self.c.accent);
+        self.tube(r, (r.h + (r.w - r.h) * v) / r.w, self.c.accent, self.c.track);
         if let Some(gl) = glyph {
             self.p.icon(gl, rect(r.x, r.y, r.h, r.h), (r.h * 0.44).min(17.0), self.c.on_accent);
         }
@@ -433,9 +463,38 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }
 
+/// The round sign Teams has for this.
+pub fn presence_sign(p: &Painter, c: &Palette, r: Rect, s: Presence) {
+    const AWAY: Color = smooth_core::color::rgb(0xf2b338);
+    let dot = |col| p.circle(r.cx(), r.cy(), r.h / 2.0, col);
+    match s {
+        Presence::Available => dot(c.good),
+        Presence::Busy => dot(c.bad),
+        Presence::DoNotDisturb => {
+            dot(c.bad);
+            p.fill(r.center(r.w * 0.56, r.h * 0.17), r.h * 0.085, Color::WHITE);
+        }
+        Presence::BeRightBack | Presence::Away => dot(AWAY),
+        Presence::Offline | Presence::Reset => p.stroke(r, r.h / 2.0, 1.6, c.dim),
+    }
+}
+
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
+        Drawn::Signed(b, s) => {
+            p.image_fit(b, r, 1.0);
+            let d = (r.h * 0.4).round();
+            let q = rect(r.right() - d, r.bottom() - d, d, d);
+            p.circle(q.cx(), q.cy(), d / 2.0 + 1.5, c.solid);
+            match s {
+                Sign::Is(s) => presence_sign(p, c, q, *s),
+                Sign::News => {
+                    p.circle(q.cx(), q.cy(), d / 2.0, c.bad);
+                    p.icon(g::BELL, q, d * 0.68, Color::WHITE);
+                }
+            }
+        }
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
         Drawn::Words(name, w, more) => {

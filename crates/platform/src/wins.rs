@@ -6,7 +6,8 @@ use smooth_core::layout::land;
 use smooth_core::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -362,6 +363,188 @@ pub fn move_to(h: isize, l: &Landing) -> bool {
 fn id_of(m: HMONITOR) -> isize {
     m.0 as isize
 }
+
+/// What is seen of a window, without the invisible edges that are there to be grabbed.
+pub fn seen(h: isize) -> Option<Rect> {
+    let mut q = RECT::default();
+    unsafe { DwmGetWindowAttribute(hwnd(h), DWMWA_EXTENDED_FRAME_BOUNDS, &mut q as *mut _ as _, size_of::<RECT>() as u32) }.ok()?;
+    (q.right > q.left && q.bottom > q.top).then(|| from(q))
+}
+/// The part of a monitor that is there for windows.
+pub fn work_area(monitor: isize) -> Option<Rect> {
+    let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { GetMonitorInfoW(HMONITOR(monitor as _), &mut i) }.as_bool().then(|| from(i.rcWork))
+}
+/// Can it be given another size? Not what is full screen, has a fixed size, or belongs to the administrator.
+pub fn can_tile(h: isize, pid: u32) -> bool {
+    let sizes = unsafe { WINDOW_STYLE(GetWindowLongW(hwnd(h), GWL_STYLE) as u32) }.contains(WS_THICKFRAME);
+    sizes && fullscreen(h).is_none() && (!elevated(pid) || elevated(std::process::id()))
+}
+/// How far a window goes beyond what is seen of it: left, top, right, bottom.
+fn edges(h: isize) -> [f32; 4] {
+    let w = hwnd(h);
+    unsafe {
+        let mut r = RECT::default();
+        if !IsZoomed(w).as_bool() && !IsIconic(w).as_bool() && GetWindowRect(w, &mut r).is_ok() {
+            if let Some(q) = seen(h) {
+                let r = from(r);
+                return [q.x - r.x, q.y - r.y, r.right() - q.right(), r.bottom() - q.bottom()].map(|e| e.max(0.0));
+            }
+        }
+        // It cannot be measured before it has its size back. This is what nearly all have; `settle` looks again.
+        let dpi = GetDpiForWindow(w).max(96);
+        let e = (GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi) - 1) as f32;
+        [e, 0.0, e, e]
+    }
+}
+/// Move a window so that this is where it is seen. `false` when Windows does not allow it.
+pub fn put(h: isize, at: Rect) -> bool {
+    let [l, t, r, b] = edges(h);
+    move_to(h, &Landing { monitor: 0, seen: at, place: rect(at.x - l, at.y - t, at.w + l + r, at.h + t + b), maximized: false })
+}
+/// Is it where `put` was to bring it? If not, once more, with what is known now. One that does not become that small keeps
+/// its size, but not beyond the edge of `work`.
+pub fn settle(h: isize, at: Rect, work: Rect) {
+    let Some(q) = seen(h) else { return };
+    let off = |a: f32, b: f32| (a - b).abs() > 1.0;
+    let to = smooth_core::tile::within(rect(at.x, at.y, q.w.max(at.w), q.h.max(at.h)), work);
+    if off(q.x, to.x) || off(q.y, to.y) || off(q.w, at.w) || off(q.h, at.h) {
+        put(h, rect(to.x, to.y, at.w, at.h));
+    }
+}
+
+/// Where a window was, to bring it back there.
+#[derive(Clone, Copy)]
+pub struct Was {
+    pub hwnd: isize,
+    place: WINDOWPLACEMENT,
+    at: RECT,
+    /// The part of it that can be seen.
+    pub seen: Rect,
+}
+pub fn remember(h: isize) -> Option<Was> {
+    let mut was = Was { hwnd: h, place: WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() }, at: RECT::default(), seen: seen(h)? };
+    unsafe {
+        GetWindowPlacement(hwnd(h), &mut was.place).ok()?;
+        GetWindowRect(hwnd(h), &mut was.at).ok()?;
+    }
+    Some(was)
+}
+pub fn put_back(was: &Was) {
+    let w = hwnd(was.hwnd);
+    let maximised = was.place.showCmd == SW_SHOWMAXIMIZED.0 as u32;
+    unsafe {
+        // Not one that somebody has put away since.
+        if !IsWindow(Some(w)).as_bool() || IsIconic(w).as_bool() {
+            return;
+        }
+        // Maximised it goes to the monitor its normal place is on, without coming to the front.
+        let mut p = was.place;
+        p.flags = WPF_ASYNCWINDOWPLACEMENT;
+        p.showCmd = SW_SHOWNOACTIVATE.0 as u32;
+        let _ = SetWindowPlacement(w, &p);
+        if maximised {
+            let _ = ShowWindowAsync(w, SW_MAXIMIZE);
+            return;
+        }
+        // One at the side of the screen is not where its normal place is.
+        let r = was.at;
+        for _ in 0..2 {
+            let _ = SetWindowPos(w, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        }
+    }
+}
+/// How a window ends its way.
+#[derive(Clone, Copy)]
+pub enum End {
+    Put(Rect),
+    Land(Landing),
+    Back(Was),
+}
+impl End {
+    fn seen(&self) -> Rect {
+        match self {
+            End::Put(r) => *r,
+            End::Land(l) => l.seen,
+            End::Back(w) => w.seen,
+        }
+    }
+    fn reach(&self, h: isize) {
+        match self {
+            End::Put(r) => {
+                put(h, *r);
+            }
+            End::Land(l) => {
+                move_to(h, l);
+            }
+            End::Back(w) => put_back(w),
+        }
+    }
+}
+/// Whether Windows lets us move it.
+pub fn obeys(h: isize) -> bool {
+    unsafe { SetWindowPos(hwnd(h), None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS).is_ok() }
+}
+/// Which way of each window counts: the last one.
+static WAYS: Mutex<Vec<(isize, u32)>> = Mutex::new(Vec::new());
+/// Bring a window to its place within `time`, seen on its way. The compositor cannot do that with windows of others, so a
+/// thread of its own moves each: it waits until the program has drawn one step before it asks for the next, so a slow
+/// program makes fewer steps and holds up nobody else.
+pub fn glide(h: isize, end: End, time: Duration) {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let me = NEXT.fetch_add(1, Relaxed);
+    {
+        let mut ways = WAYS.lock().unwrap();
+        ways.retain(|w| w.0 != h);
+        ways.push((h, me));
+    }
+    let Some(from) = seen(h).filter(|_| !time.is_zero() && !unsafe { IsHungAppWindow(hwnd(h)).as_bool() }) else { return end.reach(h) };
+    std::thread::spawn(move || {
+        let w = hwnd(h);
+        let counts = || WAYS.lock().unwrap().contains(&(h, me));
+        unsafe {
+            if IsZoomed(w).as_bool() {
+                let r = RECT { left: from.x as i32, top: from.y as i32, right: from.right() as i32, bottom: from.bottom() as i32 };
+                let p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, showCmd: SW_SHOWNOACTIVATE.0 as u32, rcNormalPosition: r, ..Default::default() };
+                let _ = SetWindowPlacement(w, &p);
+            }
+            let [l, t, r, b] = edges(h);
+            let (since, to) = (Instant::now(), end.seen());
+            loop {
+                let k = since.elapsed().as_secs_f32() / time.as_secs_f32();
+                if k >= 1.0 || !counts() || !IsWindow(Some(w)).as_bool() || IsIconic(w).as_bool() {
+                    break;
+                }
+                let q = smooth_core::tile::between(from, to, k);
+                let (x, y) = ((q.x - l).round(), (q.y - t).round());
+                let (right, bottom) = ((q.right() + r).round(), (q.bottom() + b).round());
+                if SetWindowPos(w, None, x as i32, y as i32, (right - x) as i32, (bottom - y) as i32, SWP_NOZORDER | SWP_NOACTIVATE).is_err() {
+                    break;
+                }
+                let _ = DwmFlush();
+            }
+            if counts() && !IsIconic(w).as_bool() {
+                end.reach(h);
+            }
+        }
+        WAYS.lock().unwrap().retain(|w| *w != (h, me));
+    });
+}
+
+/// Above the others, but the keyboard stays where it is.
+pub fn raise(h: isize) {
+    for above in [HWND_TOPMOST, HWND_NOTOPMOST] {
+        let _ = unsafe { SetWindowPos(hwnd(h), Some(above), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS) };
+    }
+}
+/// Is it one that always lies above the others?
+pub fn on_top(h: isize) -> bool {
+    unsafe { GetWindowLongW(hwnd(h), GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 }
+}
+/// Give a minimised window its place back; the keyboard stays where it is.
+pub fn bring(h: isize) {
+    let _ = unsafe { ShowWindowAsync(hwnd(h), SW_SHOWNOACTIVATE) };
+}
 pub fn minimize(h: isize) {
     unsafe {
         // A program that runs as administrator does not take this from us, but it does take the command of its own menu.
@@ -465,7 +648,10 @@ pub fn fullscreen(h: isize) -> Option<isize> {
             return None;
         }
         let style = WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32);
-        is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor).then_some(m.0 as isize)
+        let full = is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor);
+        // While a screenshot is taken, a still picture of everything covers the screen. The bar is in it and would jump if it left.
+        let still = || smooth_core::stash::is_shot(&process_path(pid).unwrap_or_default(), None);
+        (full && !still()).then_some(m.0 as isize)
     }
 }
 /// Does what is visible of a window reach into this part of a monitor (`left, top, right, bottom`)?

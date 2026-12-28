@@ -15,6 +15,7 @@ use smooth_core::color::{Color, Palette, Skin};
 use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
+use smooth_core::presence::Presence;
 use smooth_core::release::{Memory, News, Version};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
@@ -45,6 +46,10 @@ pub enum Tick {
     /// Something the pill shows has run out.
     Pill,
     Windows,
+    /// Have the windows that were sent somewhere arrived?
+    Desk,
+    /// The map shows windows on their way.
+    Slide,
     /// Is anything covering a screen?
     Look,
     Cover,
@@ -626,8 +631,14 @@ impl App {
             Tick::Level => self.level(),
             Tick::Windows => {
                 self.windows();
+                self.survey_shown();
                 self.look_around();
                 self.look_behind();
+            }
+            Tick::Slide => self.slid(),
+            Tick::Desk => {
+                self.arrive();
+                self.survey_shown();
             }
             Tick::Passing => {
                 if let Some(p) = self.passing.take() {
@@ -975,6 +986,7 @@ impl App {
                 }
                 st.track = t;
                 self.dirty |= topic::MEDIA;
+                self.poster();
             }
             Msg::Levels(v) => {
                 let playing = st.track.as_ref().is_some_and(|t| t.playing);
@@ -1057,6 +1069,11 @@ impl App {
                 }
                 self.dirty |= topic::STATS;
             }
+            Msg::Poster(name, p) => {
+                self.st.poster = Some((name, p.map(std::sync::Arc::new)));
+                self.poster();
+            }
+            Msg::NoPresence => self.say("Teams", tr("That did not work")),
             Msg::Freed(n) => {
                 st.freed = Some(Ok(n));
                 crate::uia::announce(self, &crate::views::widgets::freed(n));
@@ -1801,6 +1818,11 @@ impl App {
             }
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
+            What::Widget(Island::Windows) => {
+                self.st.desk.room = self.st.monitor;
+                self.windows();
+                self.survey();
+            }
             What::Widget(Island::Ai) => {
                 self.after(Tick::Limits, 0);
                 // Right away, so that the panel has its size from the start.
@@ -1952,6 +1974,27 @@ impl App {
             self.stack(n, self.st.cfg.alerts.seconds);
         }
     }
+    /// Stremio tells what it plays without a picture, but its catalogue has one.
+    fn poster(&mut self) {
+        let st = &mut self.st;
+        let Some(t) = st.track.as_ref().filter(|t| t.cover.is_none() && t.app.to_lowercase().contains("stremio")) else { return };
+        let (name, series) = smooth_core::feeds::show(&t.title);
+        match &st.poster {
+            Some((n, Some(p))) if *n == name => {
+                let tint = smooth_core::color::accent(&p.rgba());
+                st.cover = Some((p.clone(), Bitmap::new(p.w, p.h, p.bgra.clone()), tint));
+                self.dirty |= topic::MEDIA;
+            }
+            // It has none, or the answer is still on its way.
+            Some((n, None)) if *n == name => {}
+            _ if st.cfg.feeds.posters && !self.run.hands_off => {
+                // Nothing until the answer comes; it is asked for once.
+                st.poster = Some((name.clone(), None));
+                jobs::poster(&self.link, name, series);
+            }
+            _ => {}
+        }
+    }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
         let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
@@ -2034,6 +2077,11 @@ impl App {
                 drop(icons);
                 self.st.tray = v;
                 self.dirty |= topic::TRAY;
+                let teams = self.st.tray.iter().find(|t| tray::of_teams(t)).and_then(|t| t.image.as_ref()).and_then(|p| Presence::on_icon(p.w as usize, p.h as usize, &p.bgra));
+                if teams != self.st.teams {
+                    self.st.teams = teams;
+                    self.dirty |= topic::APPS;
+                }
             }
             tray::Event::Balloon { hwnd, title, body } => {
                 let exe = self.st.tray.iter().find(|i| i.hwnd == hwnd).and_then(|i| util::process_path(tray::owner_pid(i))).unwrap_or_default();

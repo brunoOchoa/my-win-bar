@@ -43,6 +43,9 @@ pub struct Cargo {
     pub grip: (f32, f32),
     /// The part of the desktop where letting go puts it back.
     pub home: Rect,
+    pub size: (f32, f32),
+    /// How far it has got out of the way, from 0 to 1: then it hangs below the pointer, and what that is on can be seen.
+    pub low: f32,
     /// Where it goes when it is let go now, if anywhere.
     pub to: Option<Landing>,
 }
@@ -687,8 +690,8 @@ impl Overlay {
     /// The picture of a carried window, if any of it is on this screen.
     fn card(&self, c: &Cargo) -> Option<Rect> {
         let (x, y) = self.point(c.at.0 - self.m.x, c.at.1 - self.m.y);
-        let (w, h) = views::widgets::PREVIEW;
-        let r = rect(x - c.grip.0, y - c.grip.1, w, h);
+        let (w, h) = c.size;
+        let r = rect(x - c.grip.0, y - c.grip.1 + (c.grip.1 + 16.0) * c.low, w, h);
         (r.right() > 0.0 && r.x < self.ctx.w && r.bottom() > 0.0 && r.y < self.ctx.h).then_some(r)
     }
     pub fn concerns(&self, c: &Cargo) -> bool {
@@ -931,6 +934,11 @@ impl Overlay {
     pub fn spot(&self, s: Slot, p: Place) -> Option<(&Spot, Rect)> {
         let f = self.surface(s)?;
         Some((f.page.spot(p)?, f.page.place(p)?.offset(f.rect.x, f.rect.y)))
+    }
+    /// Where the open map names the screens there are.
+    pub fn names_of_screens(&self) -> Option<Rect> {
+        let f = self.pop.as_ref()?;
+        f.page.out.spots.iter().find(|s| matches!(s.act, Act::Room(_))).map(|s| s.r.offset(f.rect.x, f.rect.y))
     }
     pub fn island(&self, i: Island) -> Option<Rect> {
         self.bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)

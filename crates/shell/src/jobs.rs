@@ -23,6 +23,10 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 /// Everything that arrives from other threads.
 pub enum Msg {
+    /// Teams could not be told.
+    NoPresence,
+    /// By the name it was asked for.
+    Poster(String, Option<os::image::Pixels>),
     /// So many bytes of memory have become free.
     Freed(u64),
     Sessions(Vec<smooth_core::claude::Session>, Vec<String>),
@@ -325,6 +329,27 @@ pub fn files(link: &Link, query: String) {
     });
 }
 
+pub fn poster(link: &Link, name: String, series: bool) {
+    let link = link.clone();
+    thread("poster", move || {
+        let find = || {
+            let kind = if series { "series" } else { "movie" };
+            let list = os::web::get(&format!("https://v3-cinemeta.strem.io/catalog/{kind}/top/search={}.json", smooth_core::search::encode(&name))).ok()?;
+            let b = os::web::fetch(&feeds::poster(&list, &name)?, 4 << 20, |_| {}).ok()?;
+            os::image::decode(&b, 600).ok().map(square)
+        };
+        let p = find();
+        link.send(Msg::Poster(name, p));
+    });
+}
+/// Covers are square. Of a poster that is the upper part, below a little sky: there the faces are.
+fn square(p: os::image::Pixels) -> os::image::Pixels {
+    if p.h <= p.w {
+        return p;
+    }
+    let (row, top) = (p.w as usize * 4, (p.h - p.w) as usize / 4);
+    os::image::Pixels { w: p.w, h: p.w, bgra: p.bgra[top * row..(top + p.w as usize) * row].to_vec() }
+}
 pub fn weather(link: &Link, t: &Town) {
     let url = format!(
         "https://api.open-meteo.com/v1/forecast?latitude={:.3}&longitude={:.3}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=7",

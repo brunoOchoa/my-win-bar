@@ -1,0 +1,95 @@
+<!doctype html><meta charset="utf-8"><title>Organização de janelas</title>
+<style>
+*{box-sizing:border-box;margin:0}
+body{font:13px "Inter","Segoe UI Variable Text","Segoe UI",sans-serif;color:#fff;background:#0b0914;-webkit-font-smoothing:antialiased}
+.tela{position:relative;width:1920px;height:1080px;overflow:hidden;background:
+ radial-gradient(60% 80% at 78% 100%,#d9418c 0,#0000 60%),radial-gradient(50% 70% at 20% 90%,#3a1fb8 0,#0000 65%),radial-gradient(70% 60% at 55% 20%,#5b1a86 0,#0000 70%),#0d0722}
+.jan{position:absolute;border-radius:9px;overflow:hidden;box-shadow:0 12px 34px #0007;border:1px solid #ffffff1c;background:var(--f)}
+.jan .t{height:30px;display:flex;align-items:center;gap:8px;padding:0 11px;font-size:12px;background:#0003;color:var(--c)}
+.jan .t i{margin-left:auto;font-style:normal;opacity:.55;letter-spacing:9px}
+.ic{width:var(--s,16px);height:var(--s,16px);border-radius:27%;display:inline-grid;place-items:center;font-weight:700;font-size:calc(var(--s,16px)*.55);color:#fff;background:var(--k);flex:none}
+.l{height:8px;border-radius:4px;background:var(--c);opacity:.16;margin:13px 16px}
+.vidro{background:#120e20c9;border:1px solid #ffffff38;box-shadow:0 14px 40px #0008}
+.barra{position:absolute;bottom:9px;left:0;right:0;display:flex;gap:8px;justify-content:center}
+.p{height:40px;border-radius:20px;display:flex;align-items:center;gap:13px;padding:0 15px;font-weight:600}
+.p small{font-size:12.5px;font-weight:400;color:#dfe3eadb}
+.on{background:#ffffff24;border-radius:14px;height:30px;display:flex;align-items:center;gap:7px;padding:0 10px;margin:0 -8px}
+.painel{position:absolute;width:476px;border-radius:38px;padding:18px}
+.h{display:flex;align-items:center;height:26px;margin-bottom:12px;font-size:15px;font-weight:600}
+.h small{font-weight:400;font-size:12.5px;color:#dfe3ea99;margin-left:9px}
+.bt{height:26px;border-radius:13px;background:#ffffff30;padding:0 13px;display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600}
+.seg{display:flex;height:36px;border-radius:18px;background:#ffffff1a;padding:3px;gap:3px;margin-bottom:8px}
+.seg b{flex:1;display:flex;align-items:center;justify-content:center;gap:7px;border-radius:15px;font-weight:400;font-size:12.5px;color:#dfe3eadb}
+.seg b.s{background:#ffffff3d;color:#fff;font-weight:600}
+.mon{border:1.4px solid currentColor;border-radius:3px;display:inline-block}
+.mapa{position:relative;border-radius:22px;background:#ffffff17;border:1px solid #ffffff1a;overflow:hidden}
+.mini{position:absolute;border-radius:8px;background:var(--f);border:1px solid #ffffff2b;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end}
+.mini .l{height:4px;margin:7px 9px 0}
+.mini .n{margin-top:auto;display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600;padding:6px 8px;color:#fff;text-shadow:0 1px 3px #000a;background:#0000006b}
+.sec{height:36px;display:flex;align-items:center;font-size:12.5px;font-weight:600;color:#dfe3eadb}
+.sec span{margin-left:auto}
+.op{display:flex;gap:8px}
+.o{flex:1;border-radius:22px;background:#ffffff17;border:1px solid #ffffff1a;padding:12px 10px 9px;text-align:center;font-size:11.5px;color:#dfe3eadb}
+.o.s{background:#fff;color:#191c22;font-weight:600;border-color:#fff}
+.d{position:relative;margin:0 auto 8px}
+.d u{position:absolute;border-radius:3px;background:#ffffff52}
+.o.s u{background:#4c7ff0}
+.fim{display:flex;align-items:center;gap:8px;margin-top:12px;height:30px}
+.cur{position:absolute;width:22px;z-index:9;filter:drop-shadow(0 2px 3px #0009)}
+.folha{padding:56px 64px;width:1920px;background:#120a26}
+h1{font-size:34px;font-weight:600;margin-bottom:8px}h2{font-size:19px;font-weight:600;margin:0 0 4px}
+p{color:#c9c3dd;font-size:16px;line-height:1.5}
+.leg{position:absolute;bottom:9px;left:20px;height:40px;display:flex;align-items:center;font-size:15px;font-weight:600;padding:0 18px;border-radius:20px}
+</style><body><script>
+const G=8, A={
+ vs:['VS Code','V','#1f7fd1','#1e1f26','#9db7ff'],ch:['Chrome','C','#e0523f','#f4f2f7','#33304a'],
+ te:['Teams','T','#5b5fc7','#24242e','#c4c6ff'],cl:['Claude','✳','#d97757','#2b2724','#f0c9b6'],
+ ij:['IntelliJ','IJ','#e2336b','#22242a','#a8c7a0'],wa:['WhatsApp','W','#25b45a','#12211c','#9fe0bb'],sp:['Spotify','♪','#1db954','#141414','#9fe0bb']}
+const ic=(k,s=16)=>`<span class=ic style="--s:${s}px;--k:${A[k][2]}">${A[k][1]}</span>`
+const linhas=(n)=>Array.from({length:n},(_,i)=>`<div class=l style="width:${[72,48,84,38,63,55,77][i%7]}%"></div>`).join('')
+// as arrumações: partes da tela, de 0 a 1
+const L={
+ grade:n=>{const c=Math.ceil(Math.sqrt(n)),r=Math.ceil(n/c),o=[];for(let i=0;i<n;i++){const y=Math.floor(i/c),k=y==r-1?n-c*(r-1):c;o.push([(i%c)/k,y/r,1/k,1/r])}return o},
+ principal:n=>n<2?[[0,0,1,1]]:[[0,0,.62,1],...Array.from({length:n-1},(_,i)=>[.62,i/(n-1),.38,1/(n-1)])],
+ colunas:n=>Array.from({length:n},(_,i)=>[i/n,0,1/n,1]),
+ centro:n=>{const e=Math.floor((n-1)/2),d=n-1-e,o=[[.25,0,.5,1]];for(let i=0;i<e;i++)o.push([0,i/e,.25,1/e]);for(let i=0;i<d;i++)o.push([.75,i/d,.25,1/d]);return o},
+ pilha:n=>Array.from({length:n},(_,i)=>[0,i/n,1,1/n]),
+ topo:n=>[[0,0,1,.55],...Array.from({length:n-1},(_,i)=>[i/(n-1),.55,1/(n-1),.45])],
+ dois:n=>[[0,0,.66,1],[.66,0,.34,1]], meio:n=>[[0,0,.5,1],[.5,0,.5,1]], cheia:n=>[[0,0,1,1]], solta:n=>[[.17,.07,.66,.86]]}
+const pos=([x,y,w,h],W,H,g,m=0)=>{const l=m+x*(W-2*m+g),t=m+y*(H-2*m+g);return `left:${l.toFixed(1)}px;top:${t.toFixed(1)}px;width:${(w*(W-2*m+g)-g).toFixed(1)}px;height:${(h*(H-2*m+g)-g).toFixed(1)}px`}
+const jan=(k,st)=>`<div class=jan style="--f:${A[k][3]};--c:${A[k][4]};${st}"><div class=t>${ic(k)}${A[k][0]}<i>–▢✕</i></div>${linhas(22)}</div>`
+const mini=(k,st,x='')=>`<div class=mini style="--f:${A[k][3]};--c:${A[k][4]};${st};${x}">${linhas(3)}<div class=n>${ic(k,15)}${A[k][0]}</div></div>`
+const des=(r,w=74,h=42)=>`<div class=d style="width:${w}px;height:${h}px">${r.map(p=>`<u style="${pos(p,w,h,3)}"></u>`).join('')}</div>`
+const cursor=(x,y)=>`<svg class=cur style="left:${x}px;top:${y}px" viewBox="0 0 22 30"><path d="M2 2v21l5.5-5 3.6 8.4 3.8-1.6-3.6-8.2H19z" fill="#fff" stroke="#111" stroke-width="1.5"/></svg>`
+const barra=`<div class=barra><div class="p vidro">${['vs','ch','te','cl','ij','wa','sp'].map(k=>ic(k,25)).join('')}</div>
+ <div class="p vidro"><span class=on><svg width=17 height=15 fill=none stroke="#fff" stroke-width=1.5><rect x=1 y=1 width=8 height=13 rx=2 /><rect x=11 y=1 width=5 height=5.5 rx=1.6 /><rect x=11 y=8.5 width=5 height=5.5 rx=1.6 /></svg>8</span></div>
+ <div class="p vidro">☀ 29°<small>seg 28</small>16:40</div><div class="p vidro">68%<small>10,8 GB</small></div><div class="p vidro">35%</div></div>`
+const mons=s=>`<div class=seg>${[['Principal',4,16,10],['De cima',1,16,10],['Em pé',3,8,14]].map((m,i)=>`<b class="${i==s?'s':''}"><span class=mon style="width:${m[2]}px;height:${m[3]}px"></span>${m[0]} <span style="opacity:.65">${m[1]}</span></b>`).join('')}</div>`
+const ordem=['vs','ch','te','cl']
+const baguncado=[['cl',[.04,.05,.5,.62]],['te',[.36,.3,.44,.6]],['vs',[.13,.22,.52,.66]],['ch',[.5,.04,.46,.58]]]
+const opcoes=(s,n=4)=>`<div class=op>${[['principal','Destaque'],['grade','Grade'],['centro','Centro'],['colunas','Colunas']].map(([k,t],i)=>`<div class="o ${i==s?'s':''}">${des(L[k](n))}${t}</div>`).join('')}</div>`
+function painel(x,sel,extra=''){const W=438,H=238,r=sel<0?null:L[['principal','grade','centro','colunas'][sel]](4)
+ const m=r?r.map((p,i)=>mini(ordem[i],pos(p,W,H,6,10))).join(''):baguncado.map(([k,p])=>mini(k,pos(p,W,H,0,4),'box-shadow:0 4px 12px #0008')).join('')
+ return `<div class="painel vidro" style="${x}"><div class=h>Janelas<small>8 abertas</small></div>${mons(0)}
+ <div class=mapa style="height:${H+2}px">${m}${extra}</div><div class=sec>Arrumar</div>${opcoes(sel)}
+ <div class=sec>Minimizadas</div><div class=op>${['ij','sp'].map(k=>`<div class=bt style="height:34px;border-radius:17px;background:#ffffff17;border:1px solid #ffffff1a">${ic(k,18)}${A[k][0]}<span style="opacity:.55;font-weight:400;margin-left:4px">trazer</span></div>`).join('')}
+ <span class=bt style="margin-left:auto;align-self:center;${sel<0?'opacity:.35':''}">↶ Desfazer</span></div></div>`}
+const tela=(w,p,leg,c='')=>`<div class=tela>${w}<div class="leg vidro">${leg}</div>${barra}${p}${c}</div>`
+const W=1920,H=1022
+const cena={
+1:()=>tela(baguncado.map(([k,p])=>jan(k,pos(p,W,H,0,0))).join(''),painel('left:679px;bottom:62px',-1),'1 · Antes: o mapa mostra as janelas como estão',cursor(754,868)),
+2:()=>tela(L.principal(4).map((p,i)=>jan(ordem[i],pos(p,W,H,G,G))).join(''),painel('left:679px;bottom:62px',0),'2 · Um clique em “Destaque” e tudo vai para o lugar',cursor(754,868)),
+3:()=>{const c=(t,s,b)=>`<div style="flex:1"><h2>${t}</h2><p style="margin-bottom:22px">${s}</p><div style="position:relative;height:600px">${b}</div></div>`
+ const PW=438,PH=238,r=L.principal(4)
+ const troca=r.map((p,i)=>i==0?mini('vs',pos(p,PW,PH,6,10),'opacity:.3'):mini(ordem[i],pos(p,PW,PH,6,10),i==2?'outline:2px solid #7aa2f7;outline-offset:1px':'')).join('')+mini('vs','left:196px;top:76px;width:172px;height:112px','box-shadow:0 14px 30px #000b;transform:rotate(-2deg)')
+ const pe=L.topo(3), PX=180,PY=320
+ return `<div class=folha style="height:1080px"><h1>Trocar de lugar e o monitor em pé</h1><p style="margin-bottom:44px">O mapa é o próprio controle: o que muda nele muda na tela.</p><div style="display:flex;gap:60px">
+ ${c('Arrastar para trocar','Solte uma janela em cima da outra e as duas trocam de lugar.',`<div class="painel vidro" style="left:0;top:0"><div class=h>Janelas<small>8 abertas</small></div>${mons(0)}<div class=mapa style="height:${PH+2}px">${troca}</div><div class=sec>Arrumar</div>${opcoes(0)}</div>${cursor(318,240)}`)}
+ ${c('Monitor em pé','Ele tem desenhos próprios, com as janelas empilhadas.',`<div class="painel vidro" style="left:0;top:0"><div class=h>Janelas<small>8 abertas</small></div>${mons(2)}<div class=mapa style="height:${PY+22}px"><div style="position:absolute;left:${(438-PX)/2}px;top:10px;width:${PX}px;height:${PY}px">${pe.map((p,i)=>mini(['te','wa','sp'][i],pos(p,PX,PY,6))).join('')}</div></div><div class=sec>Arrumar</div><div class=op>${[['topo','Topo',1],['pilha','Pilha'],['grade','Grade']].map(([k,t,s])=>`<div class="o ${s?'s':''}">${des(L[k](3),34,58)}${t}</div>`).join('')}</div></div>`)}
+ ${c('Pelo botão direito','O botão direito na parte Janelas arruma sem abrir o painel.',`<div class=vidro style="position:absolute;left:0;top:0;width:290px;border-radius:22px;padding:8px;font-size:13px">${[['Arrumar este monitor','Ctrl Win G'],['Arrumar todos',''],['Desfazer','Ctrl Win Z'],['Minimizar tudo','Win D']].map(([a,b],i)=>`<div style="height:36px;border-radius:14px;padding:0 12px;display:flex;align-items:center;${i==0?'background:#ffffff21':''}">${a}<span style="margin-left:auto;opacity:.55;font-size:11.5px">${b}</span></div>`).join('')}</div>`)}
+ </div></div>`},
+4:()=>{const linha=(n,ks)=>`<div style="display:flex;align-items:center;gap:18px;margin-bottom:16px"><div style="width:170px"><h2>${n} ${n>1?'janelas':'janela'}</h2></div>${ks.map(([k,t])=>`<div class=o style="flex:none;width:230px;padding:13px;font-size:14px">${des(L[k](n),172,97)}${t}</div>`).join('')}</div>`
+ return `<div class=folha style="height:1080px"><h1>Os desenhos conforme quantas janelas estão abertas</h1><p style="margin-bottom:36px">O painel só mostra os que servem para o número de janelas daquele monitor.</p><div style="display:flex;gap:70px"><div>${linha(1,[['cheia','Inteira'],['solta','No meio']])}${linha(2,[['meio','Metades'],['dois','Destaque']])}${linha(3,[['principal','Destaque'],['centro','Centro'],['colunas','Colunas']])}${linha(4,[['principal','Destaque'],['grade','Grade'],['centro','Centro']])}${linha(5,[['principal','Destaque'],['grade','Grade'],['centro','Centro']])}</div>
+ <div><h2 style="margin-bottom:14px">Monitor em pé</h2>${[[2,'pilha','Pilha · 2'],[3,'topo','Topo · 3'],[4,'grade','Grade · 4']].map(([n,k,t])=>`<div class=o style="width:250px;padding:18px;font-size:15px;margin-bottom:20px">${des(L[k](n),112,186)}${t}</div>`).join('')}</div></div></div>`}}
+document.body.innerHTML=cena[new URLSearchParams(location.search).get('c')||1]()
+</script>

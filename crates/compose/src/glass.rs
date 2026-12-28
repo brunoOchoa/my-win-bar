@@ -48,13 +48,11 @@ pub struct GlassStyle {
     /// One for each roundness, painted when it is first needed.
     shadows: RefCell<Vec<(u32, CompositionNineGridBrush)>>,
     glosses: RefCell<Vec<(u32, u32, CompositionNineGridBrush)>>,
-    bends: RefCell<Vec<(u32, u32, CompositionNineGridBrush)>>,
     scale: f32,
 }
-
 impl GlassStyle {
     pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32) -> Result<GlassStyle> {
-        Ok(GlassStyle { backdrop, shadow_reach: (40.0 * scale).round(), gfx: gfx.clone(), strength, shadows: Default::default(), glosses: Default::default(), bends: Default::default(), scale })
+        Ok(GlassStyle { backdrop, shadow_reach: (40.0 * scale).round(), gfx: gfx.clone(), strength, shadows: Default::default(), glosses: Default::default(), scale })
     }
     /// The shadow of glass with such corners. A rounder one would show dark tips of a shadow made for a sharper one.
     fn shadow(&self, corner: f32) -> Result<CompositionNineGridBrush> {
@@ -72,24 +70,6 @@ impl GlassStyle {
         nine.SetInsets(inset)?;
         nine.SetSource(layer.brush())?;
         self.shadows.borrow_mut().push((corner as u32, nine.clone()));
-        Ok(nine)
-    }
-    /// The part along the edge, `wide` pixels of it.
-    fn bend(&self, corner: f32, wide: f32) -> Result<CompositionNineGridBrush> {
-        let (gfx, corner) = (&self.gfx, corner.round().max(4.0));
-        let key = (corner as u32, wide.round() as u32);
-        if let Some(s) = self.bends.borrow().iter().find(|s| (s.0, s.1) == key) {
-            return Ok(s.2.clone());
-        }
-        let n = (corner * 2.0) as u32 + 2;
-        let px = bend_pixels((n, n), corner, wide.min(corner));
-        let layer = gfx.layer()?;
-        layer.paint(n as f32, n as f32, 1.0, |p| p.raw(n, n, &px))?;
-        layer.stretch()?;
-        let nine = gfx.compositor.CreateNineGridBrush()?;
-        nine.SetInsets(corner)?;
-        nine.SetSource(layer.brush())?;
-        self.bends.borrow_mut().push((key.0, key.1, nine.clone()));
         Ok(nine)
     }
     /// The light along the inside of the edge.
@@ -146,19 +126,6 @@ pub fn gloss_pixels((w, h): (u32, u32), corner: f32, scale: f32, much: f32) -> V
     }
     out
 }
-/// Where the edge of the glass bends what is behind it: all of it at the very edge, nothing `wide` pixels further in.
-fn bend_pixels((w, h): (u32, u32), corner: f32, wide: f32) -> Vec<u8> {
-    let mut out = Vec::with_capacity((w * h * 4) as usize);
-    for y in 0..h {
-        for x in 0..w {
-            let t = (1.0 + away((x, y), (w, h), 0.0, corner).0.min(0.0) / wide).clamp(0.0, 1.0);
-            let v = (t * t * (3.0 - 2.0 * t) * 255.0).round() as u8;
-            out.extend_from_slice(&[v; 4]);
-        }
-    }
-    out
-}
-
 /// A shadow without an edge of its own, a little below what throws it. `hollow`: none under the glass itself, or that would be dark
 /// whenever it lets something through.
 pub(crate) fn shadow_pixels((w, h): (u32, u32), reach: f32, corner: f32, strength: f32, hollow: bool) -> Vec<u8> {
@@ -195,8 +162,6 @@ pub struct Shape {
 /// Everything of a glass but its content. It is out of sight while liquid takes its place.
 pub(crate) struct Chrome {
     pub backdrop: SpriteVisual,
-    /// The same once more, bent, along the edge: further out it comes from further in.
-    pub bends: [SpriteVisual; 2],
     pub tint: SpriteVisual,
     pub gloss: SpriteVisual,
     pub shadow: SpriteVisual,
@@ -215,6 +180,10 @@ pub(crate) struct Clear {
     pal: Palette,
 }
 impl Clear {
+    /// So much has to be painted around the glass, or the blur along its edge would know nothing of what lies beyond.
+    pub fn margin(&self) -> f32 {
+        (self.sigma * 3.0).ceil()
+    }
     /// For something with its corner at `at`. The first one is the picture, for moving it.
     pub fn brush(&self, c: &Compositor, at: (f32, f32)) -> Result<(CompositionSurfaceBrush, CompositionEffectBrush)> {
         let b = self.picture(c, at)?;
@@ -252,20 +221,6 @@ impl Drop for Bare {
 impl Chrome {
     fn apply(&self) {
         let on = self.hidden.get() == 0;
-        for v in &self.bends {
-            // The liquid has none; it must not be there all at once when that is over.
-            if on && !v.IsVisible().unwrap_or(true) {
-                let come = || -> Result<()> {
-                    let a = v.Compositor()?.CreateScalarKeyFrameAnimation()?;
-                    a.InsertKeyFrame(0.0, 0.0)?;
-                    a.InsertKeyFrame(1.0, 1.0)?;
-                    a.SetDuration(span(Duration::from_millis(260)))?;
-                    v.StartAnimation(h!("Opacity"), &a)
-                };
-                let _ = come();
-            }
-            let _ = v.SetIsVisible(on);
-        }
         for v in [&self.backdrop, &self.tint, &self.gloss, &self.shadow] {
             let _ = v.SetIsVisible(on);
         }
@@ -286,6 +241,8 @@ pub struct Glass {
     pub above: ContainerVisual,
     anchor: Cell<(f32, f32)>,
     values: RefCell<[Animated; 5]>,
+    /// How large it can get before clear glass needs another picture.
+    covered: Cell<(f32, f32)>,
     visible: Cell<bool>,
     pressed: Cell<bool>,
     lifted: Cell<f32>,
@@ -325,8 +282,7 @@ impl Glass {
         body.SetSize(Vector2 { X: overlay.0, Y: overlay.1 })?;
         body.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
         let (backdrop, tint, gloss) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
-        let bends = [c.CreateSpriteVisual()?, c.CreateSpriteVisual()?];
-        for v in [&backdrop, &bends[0], &bends[1], &tint, &gloss] {
+        for v in [&backdrop, &tint, &gloss] {
             v.StartAnimation(h!("Offset"), &pos3)?;
             v.StartAnimation(h!("Size"), &size)?;
             body.Children()?.InsertAtTop(v)?;
@@ -355,12 +311,13 @@ impl Glass {
             gfx: gfx.clone(),
             root,
             props,
-            chrome: Rc::new(Chrome { backdrop, bends, tint, gloss, shadow, rim, clear: RefCell::new(None), reach: Cell::new(0.0), hidden: Cell::new(0) }),
+            chrome: Rc::new(Chrome { backdrop, tint, gloss, shadow, rim, clear: RefCell::new(None), reach: Cell::new(0.0), hidden: Cell::new(0) }),
             goo: RefCell::new(None),
             content,
             above,
             anchor: Cell::new((0.0, 0.0)),
             values: RefCell::new([Animated::new(0.0); 5]),
+            covered: Cell::new((0.0, 0.0)),
             visible: Cell::new(false),
             pressed: Cell::new(false),
             lifted: Cell::new(0.0),
@@ -379,21 +336,22 @@ impl Glass {
         self.frost.replace(Some(v));
         Ok(())
     }
-    /// What is behind as the edge shows it: at the very edge, that from `far` pixels further in.
-    fn bent(&self, s: &GlassStyle, l: &Clear, radius: f32, wide: f32, far: f32) -> Result<CompositionBrush> {
-        let c = &self.gfx.compositor;
-        let b = l.picture(c, (0.0, 0.0))?;
-        b.StartAnimation(h!("Offset"), &self.expr(h!("Vector2(g.w * g.ax - g.px, g.h * g.ay - g.py)"))?)?;
-        b.StartAnimation(h!("CenterPoint"), &self.expr(h!("Vector2(g.px + g.w * (0.5 - g.ax), g.py + g.h * (0.5 - g.ay))"))?)?;
-        // Of something small it must not show only the middle.
-        let grow = |n: &str| format!("1 + 2 * Min({far}, g.{n} / 5) / Max(g.{n}, 1)");
-        b.StartAnimation(h!("Scale"), &self.expr(&HSTRING::from(format!("Vector2({}, {})", grow("w"), grow("h"))))?)?;
-        let (src, mask) = (CompositionEffectSourceParameter::Create(h!("behind"))?, CompositionEffectSourceParameter::Create(h!("edge"))?);
-        let fx = Effect::within(seen(src.cast()?, &l.pal, l.sigma * 0.5)?.cast()?, mask.cast()?);
-        let e = c.CreateEffectFactory(&fx)?.CreateBrush()?;
-        e.SetSourceParameter(h!("behind"), &b)?;
-        e.SetSourceParameter(h!("edge"), &s.bend(radius, wide)?)?;
-        e.cast()
+    /// Clear glass of up to that size. The compositor keeps a blurred picture at the size it was first seen in, and pulls its last lines
+    /// over whatever the glass grows by. So it is made large enough from the start; what is too much lies outside the glass.
+    fn cover(&self, w: f32, h: f32) -> Result<()> {
+        let clear = self.chrome.clear.borrow().clone();
+        let Some(l) = clear else { return Ok(()) };
+        // A spring goes a little too far.
+        let (w, h) = ((w * 1.05).ceil(), (h * 1.05).ceil());
+        self.covered.set((w, h));
+        let m = l.margin();
+        let (picture, brush) = l.brush(&self.gfx.compositor, (0.0, 0.0))?;
+        picture.StartAnimation(h!("Offset"), &self.expr(&HSTRING::from(format!("Vector2({w} * g.ax - g.px + {m}, {h} * g.ay - g.py + {m})")))?)?;
+        let v = &self.chrome.backdrop;
+        v.StopAnimation(h!("Size"))?;
+        v.SetSize(Vector2 { X: w + m * 2.0, Y: h + m * 2.0 })?;
+        v.StartAnimation(h!("Offset"), &self.expr(&HSTRING::from(format!("Vector3(g.px - {w} * g.ax - {m}, g.py - {h} * g.ay - {m}, 0)")))?)?;
+        v.SetBrush(&brush)
     }
     /// A formula in which `g` is the shape.
     fn expr(&self, e: &HSTRING) -> Result<ExpressionAnimation> {
@@ -411,17 +369,10 @@ impl Glass {
             _ => None,
         };
         self.chrome.clear.replace(clear.clone());
-        for (v, (wide, far)) in self.chrome.bends.iter().zip([(15.0, 9.0), (6.0, 20.0)]) {
-            let bent = clear.as_ref().and_then(|l| self.bent(s, l, radius, wide * s.scale, far * s.scale).ok());
-            v.SetBrush(bent.as_ref())?;
-        }
         match &s.backdrop {
             Backdrop::Clear(_) if clear.is_some() => {
-                if let Some(l) = &clear {
-                    let (picture, brush) = l.brush(c, (0.0, 0.0))?;
-                    picture.StartAnimation(h!("Offset"), &self.expr(h!("Vector2(g.w * g.ax - g.px, g.h * g.ay - g.py)"))?)?;
-                    self.chrome.backdrop.SetBrush(&brush)?;
-                }
+                let now = self.target().rect;
+                self.cover(now.w, now.h)?;
             }
             Backdrop::Live | Backdrop::Clear(_) => {
                 if let Ok(behind) = c.CreateHostBackdropBrush() {
@@ -451,7 +402,7 @@ impl Glass {
             self.chrome.backdrop.StopAnimation(h!("Size"))?;
             self.chrome.backdrop.SetOffset(Vector3::default())?;
             self.chrome.backdrop.SetSize(self.chrome.rim.Size()?)?;
-        } else {
+        } else if clear.is_none() {
             self.chrome.backdrop.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
             self.chrome.backdrop.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
         }
@@ -519,6 +470,11 @@ impl Glass {
         // Liquid runs to where it was sent. If that is no longer the place, the glass goes on by itself.
         if self.goo.borrow().is_some() && self.values.borrow().iter().zip(target).any(|(a, t)| a.target() != t) {
             self.dry();
+        }
+        let (w, h) = self.covered.get();
+        if s.rect.w > w || s.rect.h > h {
+            let was = self.shape(now).rect;
+            self.cover(s.rect.w.max(was.w), s.rect.h.max(was.h))?;
         }
         let mut vals = self.values.borrow_mut();
         for (i, a) in vals.iter_mut().enumerate() {

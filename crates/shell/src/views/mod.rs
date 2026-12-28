@@ -1,6 +1,7 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
 pub mod clips;
+pub mod desk;
 pub mod home;
 pub mod menu;
 pub mod quick;
@@ -79,6 +80,8 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Tray) => TRAY | ICONS,
         What::Island(I::ShowDesktop) => 0,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
+        What::Island(I::Windows) => APPS,
+        What::Widget(I::Windows) => APPS | ICONS | VIEW,
         What::Island(I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
         What::Widget(I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,
         What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
@@ -206,7 +209,8 @@ pub fn radius(w: &What, h: f32) -> f32 {
         What::Tip(_) => 11.0,
         What::Note(..) => 26.0,
         What::Switcher => 24.0,
-        What::Widget(_) | What::Weather | What::Windows(_) => 30.0,
+        What::Windows(_) => 30.0,
+        // The corners of a card, further out by the air around it.
         _ => 38.0,
     }
 }
@@ -246,11 +250,17 @@ pub fn card_height(st: &State, id: u32) -> f32 {
     let (w, h) = smooth_core::stack::CARD;
     h + asks(st, id).map_or(0.0, |a| ask_height(st, a, w - INSET * 2.0) + INSET - ASK_UP)
 }
-/// The measures of everything about sessions: between two things, around what is in a card, a button, and the corner of a field.
+/// The measures of all panels: around what is in one, its title, and the name of a part of it.
+pub const PAD: f32 = 18.0;
+pub const TITLE: f32 = 32.0;
+pub const SECTION: f32 = 36.0;
+/// Between two things, around what is in a card, a button, a field or a row of choices, the corner of a field and of a card.
 pub const GAP: f32 = 8.0;
 pub const INSET: f32 = 14.0;
 pub const BUTTON: f32 = 26.0;
+pub const CONTROL: f32 = 36.0;
 pub const FIELD: f32 = 12.0;
+pub const CARD: f32 = 22.0;
 /// How far the question of a card moves up into the air below its head.
 const ASK_UP: f32 = 6.0;
 const ASK_LINE: f32 = 16.5;
@@ -312,8 +322,7 @@ fn choose(ui: &mut Ui, mut r: smooth_core::Rect, a: &smooth_core::claude::Ask) {
         r.cut_top(GAP);
         let mut o = r.cut_top(OPTION);
         let on = chosen.contains(&i);
-        ui.p.fill(o, FIELD, if on { c.accent.alpha(0.3) } else { c.track });
-        ui.edge(o, FIELD);
+        ui.plate(o, FIELD, if on { c.accent.alpha(0.3) } else { c.track });
         let said = if about.is_empty() { label.clone() } else { format!("{label}: {about}") };
         ui.spot(o, &said, FIELD, Act::ClaudePick(a.key.clone(), i));
         o = o.inset(FIELD, 0.0);
@@ -363,8 +372,7 @@ pub fn ask(ui: &mut Ui, mut r: smooth_core::Rect, a: &smooth_core::claude::Ask, 
     }
     let row = r.cut_bottom(BUTTON);
     r.cut_bottom(GAP);
-    ui.p.fill(r, FIELD, ui.c.well);
-    ui.edge(r, FIELD);
+    ui.plate(r, FIELD, ui.c.well);
     let q = r.inset(FIELD, 6.0);
     let all = ui.p.height(&a.what, 12.0, 400, q.w) <= q.h + 1.0;
     ui.para(&a.what, q, 12.0, ui.c.text);

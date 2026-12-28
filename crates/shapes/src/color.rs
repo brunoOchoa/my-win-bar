@@ -225,10 +225,10 @@ impl Palette {
                 line: Color::WHITE.alpha(0.13),
                 accent,
                 on_accent,
-                tint: [(0.0, ink(0.0)), (0.45, ink(0.03)), (1.0, ink(0.06))],
+                tint: [(0.0, ink(0.06)), (0.45, ink(0.06)), (1.0, ink(0.06))],
                 solid: rgb(0x191c22),
-                // Only a hint of an edge all around. What lights it up is the gloss.
-                rim: [(0.0, Color::WHITE.alpha(0.2)), (0.35, Color::WHITE.alpha(0.12)), (0.65, Color::WHITE.alpha(0.1)), (1.0, Color::WHITE.alpha(0.16))],
+                // One thin line, a little brighter where it catches the light.
+                rim: [(0.0, Color::WHITE.alpha(0.3)), (0.35, Color::WHITE.alpha(0.2)), (0.65, Color::WHITE.alpha(0.18)), (1.0, Color::WHITE.alpha(0.26))],
                 good: rgb(0x4ade80),
                 warn: rgb(0xff8a5c),
                 bad: rgb(0xff6577),
@@ -236,7 +236,7 @@ impl Palette {
                 slope: 0.6,
                 lift: 0.02,
                 blur: 6.0,
-                gloss: 1.0,
+                gloss: 0.0,
                 shade: 0.8,
             };
         }
@@ -313,7 +313,8 @@ impl Palette {
     }
     /// The same with denser glass, for panels: there is more to read on them than on the bar.
     pub fn panel(mut self) -> Self {
-        let first = if self.gloss < 1.0 { 0.18 } else { 0.08 };
+        // Clear glass is of one colour from top to bottom.
+        let first = if self.blur > 0.0 { 0.08 } else { 0.18 };
         for (i, (_, c)) in self.tint.iter_mut().enumerate() {
             c.a = (c.a + if i == 0 { first } else { 0.08 }).min(0.97);
         }

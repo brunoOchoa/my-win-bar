@@ -5,17 +5,19 @@ use smooth_core::i18n::tr;
 use smooth_core::search::Scope;
 use smooth_core::{rect, Rect};
 
-const PAD: f32 = 18.0;
+use super::{BUTTON, GAP, INSET, PAD};
+/// The field to type in.
+const TOP: f32 = 44.0;
 const COLS: usize = 6;
 const TILE: f32 = 92.0;
 pub const ROWS: usize = 7;
 const ROW: f32 = 50.0;
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
-const CARD: f32 = 198.0;
+const CARD: f32 = INSET * 2.0 + 76.0 + GAP + 24.0 + 20.0 + 12.0 + BUTTON;
 const LINE: f32 = 34.0;
 /// What to search for: the pills and the room around them.
 const PILL: f32 = 32.0;
-const PILLS: f32 = PILL + 12.0;
+const PILLS: f32 = PILL + GAP;
 
 /// What is pinned in Start: the user's choice, or else the taskbar's pins.
 pub fn pinned(st: &State) -> Vec<String> {
@@ -41,28 +43,28 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         // Room for an app with all it can do: the field and the pills stay where they are while typing and choosing.
         let list = (ROWS as f32 * ROW).max(CARD + 6.0 * LINE);
         let list = st.results.iter().take(ROWS).map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
-        return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + PILLS + list + 12.0 + 20.0 + PAD);
+        return (800.0f32.min(ctx.w - 24.0), PAD + TOP + GAP + PILLS + list + GAP + 20.0 + PAD);
     }
     let pins = pinned(st).len().div_ceil(COLS).clamp(1, 3) as f32;
     let recent = if st.cfg.search.recent { st.recent.len().min(6).div_ceil(2) as f32 } else { 0.0 };
     // Pins, recent files and the beginning of all apps, so that it is clear there is more below.
     let apps = if listed(st).is_empty() { 0.0 } else { 34.0 + 2.4 * TILE };
     let list = 30.0 + pins * TILE + if recent > 0.0 { 34.0 + recent * 48.0 } else { 0.0 } + apps;
-    (640.0, (PAD + 48.0 + 12.0 + list + 10.0 + 40.0 + PAD).min(ctx.h - 24.0))
+    (640.0, (PAD + TOP + GAP + list + GAP + 30.0 + PAD).min(ctx.h - 24.0))
 }
 
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
-    let top = a.cut_top(48.0);
+    let top = a.cut_top(TOP);
     ui.field(top, Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
-    a.cut_top(12.0);
+    a.cut_top(GAP);
     if searching(st) {
         scopes(ui, a.cut_top(PILLS), top);
         return results(ui, a);
     }
-    let mut foot = a.cut_bottom(40.0);
-    a.cut_bottom(10.0);
+    let mut foot = a.cut_bottom(30.0);
+    a.cut_bottom(GAP);
     let list = 30.0
         + pinned(st).len().div_ceil(COLS).max(1) as f32 * TILE
         + if recent(st) > 0 { 34.0 + recent(st).div_ceil(2) as f32 * 48.0 } else { 0.0 }
@@ -83,8 +85,7 @@ pub fn draw(ui: &mut Ui) {
         (g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
         (g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:".into())),
     ] {
-        let b = foot.cut_right(40.0);
-        ui.icon_button(b.center(36.0, 36.0), gl, l, act).tip = Some(l.into());
+        ui.end_button(&mut foot, gl, l, act).tip = Some(l.into());
     }
 }
 fn recent(st: &State) -> usize {
@@ -142,7 +143,7 @@ pub fn body(ui: &mut Ui) {
 }
 
 fn scopes(ui: &mut Ui, a: Rect, field: Rect) {
-    let (mut x, mut d) = (a.x + 4.0, Drops { from: field, to: vec![], names: vec![], on: 0 });
+    let (mut x, mut d) = (a.x, Drops { from: field, to: vec![], names: vec![], on: 0 });
     for (i, s) in Scope::all(ui.st.cfg.search.files).enumerate() {
         let name = match s {
             Scope::All => tr("All"),
@@ -179,9 +180,9 @@ fn results(ui: &mut Ui, mut a: Rect) {
         let w = ui.p.measure(what, 11.5, 400) + 18.0;
         ui.text(what, foot.cut_left(w), 11.5, 400, c.faint);
     }
-    a.cut_bottom(12.0);
+    a.cut_bottom(GAP);
     let mut side = a.cut_right(a.w * 0.4);
-    a.cut_right(14.0);
+    a.cut_right(INSET);
     if st.results.is_empty() && st.seeking && st.scope == Scope::Files {
         return;
     }
@@ -217,18 +218,18 @@ fn results(ui: &mut Ui, mut a: Rect) {
     }
     let Some(h) = st.results.get(st.selected) else { return };
     ui.card(side);
-    side = side.inset(14.0, 16.0);
+    side = side.inset(INSET, INSET);
     let file = matches!(h.icon, IconRef::File(_));
     let pic = side.cut_top(if file { 76.0 } else { 62.0 });
     match &h.icon {
         IconRef::File(p) => ui.picture(&IconRef::File(format!("preview:{p}")), pic.center(110.0, 72.0)),
         i => ui.picture(i, pic.center(58.0, 58.0)),
     }
-    side.cut_top(10.0);
+    side.cut_top(GAP);
     ui.center(&h.title, side.cut_top(24.0), 16.0, 600, c.text);
     ui.center(if h.sub.is_empty() { h.kind } else { &h.sub }, side.cut_top(20.0), 12.0, 400, c.dim);
     side.cut_top(12.0);
-    ui.button(side.cut_top(36.0), None, tr("Open"), Kind::Primary, Act::Result(st.selected));
+    ui.button(side.cut_top(BUTTON), None, tr("Open"), Kind::Primary, Act::Result(st.selected));
     for (gl, l, act) in &h.more {
         if side.h < LINE {
             break;

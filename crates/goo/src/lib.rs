@@ -204,7 +204,15 @@ fn add(out: &mut Vec<Frame>, at: f32, blobs: &[Blob; 2]) {
         let again = Frame { at: at - BLINK, ..last.clone() };
         out.push(again);
     }
-    out.push(Frame { at, torn: rest.is_some(), pieces: [even(main), rest.map_or_else(|| vec![AWAY; POINTS], even)] });
+    let line = |c: &Contour| even(c).into_iter().map(|p| snap(p, blobs)).collect();
+    out.push(Frame { at, torn: rest.is_some(), pieces: [line(main), rest.map_or_else(|| vec![AWAY; POINTS], line)] });
+}
+/// The point of the edge next to `p`, which is close to it: between its samples an outline cuts corners.
+fn snap((x, y): (f32, f32), blobs: &[Blob; 2]) -> (f32, f32) {
+    let at = |x: f32, y: f32| melt(blobs[0].distance(x, y), blobs[1].distance(x, y), blobs[1].melt);
+    let (d, dx, dy) = (at(x, y), (at(x + 0.5, y) - at(x - 0.5, y)), (at(x, y + 0.5) - at(x, y - 0.5)));
+    let k = (d / (dx * dx + dy * dy).max(0.25)).clamp(-1.0, 1.0);
+    (x - dx * k, y - dy * k)
 }
 
 /// A small pill that drips out of the lower edge of something wide, stays round and comes to rest below it.
@@ -255,6 +263,24 @@ pub struct Frame {
     /// The bigger one first. As long as there is only one, the other lies far outside, a single point.
     pub pieces: [Contour; 2],
 }
+impl Frame {
+    /// The pieces with their edge further out by `far`.
+    pub fn grown(&self, far: f32) -> [Contour; 2] {
+        self.pieces.each_ref().map(|c| {
+            let n = c.len();
+            let twice: f32 = (0..n).map(|i| (c[i], c[(i + 1) % n])).map(|(a, b)| (a.0 - c[0].0) * (b.1 - c[0].1) - (b.0 - c[0].0) * (a.1 - c[0].1)).sum();
+            let far = far * twice.signum();
+            (0..n)
+                .map(|i| {
+                    let (a, b) = (c[(i + n - 1) % n], c[(i + 1) % n]);
+                    let (x, y) = (b.0 - a.0, b.1 - a.1);
+                    let l = x.hypot(y).max(1e-3);
+                    (c[i].0 + y / l * far, c[i].1 - x / l * far)
+                })
+                .collect()
+        })
+    }
+}
 pub const POINTS: usize = 160;
 /// Where the piece is that there is not.
 pub const AWAY: (f32, f32) = (-4000.0, -4000.0);
@@ -267,7 +293,8 @@ fn area(c: &Contour) -> f32 {
     (c.windows(2).map(|w| (at(w[0]), at(w[1]))).map(|(a, b)| a.0 * b.1 - b.0 * a.1).sum::<f32>() / 2.0).abs()
 }
 
-/// The same line with [`POINTS`] points at equal distances, starting above its middle.
+/// The same line with [`POINTS`] points, starting above its middle. Most of them are where it turns: with equal distances the corners
+/// would come out rounder than they are, and jump when the real thing takes over.
 fn even(c: &Contour) -> Contour {
     let (left, right) = c.iter().fold((f32::MAX, f32::MIN), |b, p| (b.0.min(p.0), b.1.max(p.0)));
     let mid = (left + right) / 2.0;
@@ -281,17 +308,37 @@ fn even(c: &Contour) -> Contour {
     let mut line = vec![(mid, y)];
     line.extend((1..=n).map(|i| c[(first + i) % n]));
     line.push((mid, y));
-    let long = |w: &[(f32, f32)]| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
-    let step = line.windows(2).map(long).sum::<f32>() / POINTS as f32;
-    let mut out = Contour::with_capacity(POINTS);
+    // Equal steps first, short ones, to see how much it turns from each to the next.
+    let fine = spread(&line, FINE, |a, b, _| (b.0 - a.0).hypot(b.1 - a.1));
+    let turn = |i: usize| {
+        let at = |k: usize| fine[(i + FINE + k - TURN) % FINE];
+        let (a, b, c) = (at(0), at(TURN), at(TURN * 2));
+        let (u, v) = ((b.0 - a.0, b.1 - a.1), (c.0 - b.0, c.1 - b.1));
+        (u.0 * v.1 - u.1 * v.0).atan2(u.0 * v.0 + u.1 * v.1).abs()
+    };
+    let turns: Vec<f32> = (0..=FINE).map(|i| turn(i % FINE)).collect();
+    let (long, all) = (fine.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum::<f32>().max(1e-3), turns.iter().sum::<f32>().max(1e-3));
+    let mut closed = fine;
+    closed.push(closed[0]);
+    spread(&closed, POINTS, |a, b, i| 0.35 * (b.0 - a.0).hypot(b.1 - a.1) / long + 0.65 * (turns[i] + turns[i + 1]) / 2.0 / all)
+}
+/// How finely a line is looked at, and over how many of those steps a turn is measured.
+const FINE: usize = 640;
+const TURN: usize = 4;
+
+/// `n` points along a line, with the same `cost` between any two.
+fn spread(line: &[(f32, f32)], n: usize, cost: impl Fn((f32, f32), (f32, f32), usize) -> f32) -> Contour {
+    let costs: Vec<f32> = line.windows(2).enumerate().map(|(i, w)| cost(w[0], w[1], i)).collect();
+    let step = costs.iter().sum::<f32>() / n as f32;
+    let mut out = Contour::with_capacity(n);
     let (mut gone, mut i) = (0.0, 0);
-    for k in 0..POINTS {
+    for k in 0..n {
         let to = k as f32 * step;
-        while i + 2 < line.len() && gone + long(&line[i..]) < to {
-            gone += long(&line[i..]);
+        while i + 1 < costs.len() && gone + costs[i] < to {
+            gone += costs[i];
             i += 1;
         }
-        let t = ((to - gone) / long(&line[i..]).max(1e-6)).clamp(0.0, 1.0);
+        let t = ((to - gone) / costs[i].max(1e-9)).clamp(0.0, 1.0);
         out.push((mix(line[i].0, line[i + 1].0, t), mix(line[i].1, line[i + 1].1, t)));
     }
     out
@@ -409,6 +456,34 @@ mod tests {
         let home = Birth { back: true, ..b };
         assert_eq!(home.at(0.0).panel, PANEL);
         assert_eq!(home.at(home.time()).panel, ISLAND);
+    }
+    /// The liquid gives way to real glass in the end, and nobody may see that.
+    #[test]
+    fn the_last_picture_is_the_panel_itself() {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let big = |b: Blob| Blob { x: b.x * scale, y: b.y * scale, w: b.w * scale, h: b.h * scale, r: b.r * scale, melt: 0.0 };
+            for wide in [230.0, 480.0, 900.0] {
+                let (island, panel) = (big(ISLAND), big(Blob { w: wide, ..PANEL }));
+                let film = Birth { island, panel, back: false, scale, lift: 0.0 }.film();
+                for (line, real) in film.last().unwrap().pieces.iter().zip([panel, island]) {
+                    for i in 0..POINTS {
+                        let (a, p, b) = (line[i], line[(i + 1) % POINTS], line[(i + 2) % POINTS]);
+                        // Where the drawn curve begins, and its middle.
+                        for (x, y) in [((a.0 + p.0) / 2.0, (a.1 + p.1) / 2.0), ((a.0 + p.0 * 6.0 + b.0) / 8.0, (a.1 + p.1 * 6.0 + b.1) / 8.0)] {
+                            assert!(real.distance(x, y).abs() < 0.2, "{scale} {wide}: {}", real.distance(x, y));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn grown_pictures_are_bigger_all_around() {
+        let film = Birth { island: ISLAND, panel: PANEL, back: false, scale: 1.0, lift: 0.0 }.film();
+        for (line, real) in film.last().unwrap().grown(0.5).iter().zip([PANEL, ISLAND]) {
+            assert!(line.iter().all(|p| (real.distance(p.0, p.1) - 0.5).abs() < 0.2));
+        }
+        assert_eq!(film[0].grown(0.5)[1], film[0].pieces[1]);
     }
     #[test]
     fn a_bud_leaves_its_stem_once() {

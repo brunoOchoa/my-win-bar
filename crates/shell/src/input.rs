@@ -152,17 +152,26 @@ impl App {
                         self.grab = Grab::Island(i);
                         self.drag_island(n, i, x);
                     }
-                    (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
+                    (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_) | What::Widget(Island::Windows))) => {
                         let (place, px, py) = (*place, *px, *py);
                         let Some((Act::Window(win), r)) = self.screens[n].spot(Slot::Pop, place).map(|(s, r)| (s.act.clone(), r)) else { return };
                         let home = self.screens[n].nest(&self.st).unwrap_or_default();
                         self.feel(n, Slot::Pop, place, None);
-                        self.close(false);
+                        let (mut size, mut grip) = (crate::views::widgets::PREVIEW, (px - r.x, py - r.y));
+                        if self.on_the_map() {
+                            // The map stays: another window on it may be where this one is to go.
+                            size = crate::views::desk::CARRIED;
+                            grip = (grip.0 / r.w * size.0, grip.1 / r.h * size.1);
+                            self.st.desk.swap = Some((win, None));
+                            self.dirty |= topic::VIEW;
+                        } else {
+                            self.close(false);
+                        }
                         self.point(n, None);
                         // An earlier press does not count.
                         util::pressed(VK_ESCAPE);
                         self.grab = Grab::Window;
-                        self.shown.cargo = Some(Cargo { win, at: self.last, grip: (px - r.x, py - r.y), home, to: None });
+                        self.shown.cargo = Some(Cargo { win, at: self.last, grip, home, size, low: 0.0, to: None });
                         self.haul();
                     }
                     _ => {}
@@ -193,6 +202,29 @@ impl App {
         self.dirty |= topic::VIEW;
     }
 
+    fn on_the_map(&self) -> bool {
+        self.panel() == Some(&What::Widget(Island::Windows))
+    }
+    /// What of the open panel is at a point of the desktop.
+    fn panel_at(&self, (x, y): (i32, i32)) -> Option<Act> {
+        self.screens.iter().find_map(|s| {
+            let (x, y) = s.point(x - s.m.x, y - s.m.y);
+            let (slot, place) = s.hit(&self.st, x, y)?;
+            (slot == Slot::Pop).then(|| s.spot(slot, place?).map(|p| p.0.act.clone()))?
+        })
+    }
+    /// How much what is carried has to make way for the names of the screens: all of it on them, nothing further down.
+    fn make_way(&self, (x, y): (i32, i32)) -> f32 {
+        const OVER: f32 = 34.0;
+        self.screens
+            .iter()
+            .find_map(|s| {
+                let (_, y) = s.point(x - s.m.x, y - s.m.y);
+                let end = s.names_of_screens()?.bottom();
+                Some(((end + OVER - y) / OVER).clamp(0.0, 1.0))
+            })
+            .unwrap_or(0.0)
+    }
     /// The window on the pointer follows it, and where it would go is marked.
     pub fn haul(&mut self) {
         let Some(mut c) = self.shown.cargo else { return };
@@ -210,7 +242,23 @@ impl App {
         };
         let back = c.home.contains(x as f32, y as f32) || self.screens.iter().any(glass);
         c.to = if back { None } else { wins::landing(c.win, x, y) };
+        if self.on_the_map() {
+            c.low = self.make_way(c.at);
+        }
         self.shown.cargo = Some(c);
+        if self.on_the_map() {
+            let (mut other, mut into) = (None, None);
+            match self.panel_at(c.at) {
+                Some(Act::Window(h)) if h != c.win => other = Some(h),
+                Some(Act::Room(r)) if self.st.desk.stands.iter().any(|s| s.hwnd == c.win && s.room != r) => into = Some(r),
+                _ => {}
+            }
+            let swap = Some((c.win, other));
+            if (swap, into) != (self.st.desk.swap, self.st.desk.into) {
+                (self.st.desk.swap, self.st.desk.into) = (swap, into);
+                self.dirty |= topic::VIEW;
+            }
+        }
         if self.dirty == 0 {
             // Nothing else has changed, so there is no need to look at everything.
             self.aside();
@@ -223,9 +271,24 @@ impl App {
     }
     fn drop_window(&mut self) {
         self.dirty |= topic::VIEW;
+        let into = self.st.desk.into.take();
+        if let Some((a, b)) = self.st.desk.swap.take() {
+            if let Some(room) = into {
+                self.shown.cargo = None;
+                return self.hand_over(a, room);
+            }
+            if let Some(b) = b {
+                self.shown.cargo = None;
+                return self.swap(a, b);
+            }
+        }
         let Some((win, to)) = self.shown.cargo.take().and_then(|c| Some((c.win, c.to?))) else { return };
+        let was = wins::remember(win).filter(|_| self.on_the_map());
         if wins::move_to(win, &to) {
-            if !self.run.hands_off {
+            if let Some(was) = was {
+                self.can_go_back(vec![was]);
+            }
+            if !self.run.hands_off && !self.on_the_map() {
                 wins::front(win);
             }
             self.after(Tick::Windows, 200);
@@ -528,6 +591,8 @@ impl App {
             }
             Grab::Window => {
                 self.shown.cargo = None;
+                self.st.desk.swap = None;
+                self.st.desk.into = None;
                 self.dirty |= topic::VIEW;
             }
             Grab::Card(..) => {
@@ -1090,6 +1155,8 @@ impl App {
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
+            Key::Arrange => self.tile_next(),
+            Key::ArrangeBack => self.tile_back(),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
             Key::Notifications => {
                 if self.panel() == Some(&What::Home) && self.st.tab != Tab::Notes {

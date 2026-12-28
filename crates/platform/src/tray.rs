@@ -613,6 +613,10 @@ fn window_pid(w: isize) -> u32 {
 pub fn owner_pid(i: &Icon) -> u32 {
     window_pid(i.hwnd)
 }
+/// Its name in the notification area says nothing about whose it is.
+pub fn of_teams(i: &Icon) -> bool {
+    crate::util::process_path(owner_pid(i)).is_some_and(|p| crate::util::file_stem(&p).eq_ignore_ascii_case("ms-teams"))
+}
 pub fn double_click_time() -> std::time::Duration {
     std::time::Duration::from_millis(unsafe { GetDoubleClickTime() } as u64)
 }

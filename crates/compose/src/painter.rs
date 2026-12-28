@@ -133,6 +133,7 @@ impl Shared {
         unsafe {
             let f = self.format(size, weight, Align::Left, wrap.is_some(), false)?;
             let l = self.dwrite.CreateTextLayout(&text.encode_utf16().collect::<Vec<_>>(), &f, wrap.unwrap_or(1e5), 1e5)?;
+            coloured(&l, text)?;
             l.SetTypography(&self.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: u32::MAX })?;
             Ok(l)
         }
@@ -385,6 +386,7 @@ impl<'a> Painter<'a> {
             let Ok(f) = sh.format(t.size, t.weight, t.align, t.wrap, false) else { return };
             let utf: Vec<u16> = s.encode_utf16().collect();
             let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w, a.h) else { return };
+            let _ = coloured(&l, s);
             let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
             self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
@@ -498,4 +500,15 @@ impl Drop for Painter<'_> {
             self.unclip();
         }
     }
+}
+
+/// A text of nothing but emoji, such as the sun of the weather. Next to some typefaces the system would pick its font without colours.
+fn emoji(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| matches!(c as u32, 0x2600..=0x27BF | 0xFE0F | 0x1F300..=0x1FAFF))
+}
+fn coloured(l: &IDWriteTextLayout, s: &str) -> Result<()> {
+    if !emoji(s) {
+        return Ok(());
+    }
+    unsafe { l.SetFontFamilyName(&HSTRING::from("Segoe UI Emoji"), DWRITE_TEXT_RANGE { startPosition: 0, length: s.encode_utf16().count() as u32 }) }
 }

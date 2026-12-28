@@ -75,7 +75,29 @@ fn outer(b: Blob) -> Rect {
 
 /// The colours of a rim, from its upper left to its lower right.
 fn stops(of: &Chrome) -> Result<Vec<(f32, windows::UI::Color)>> {
-    let b: CompositionLinearGradientBrush = of.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.StrokeBrush()?.cast()?;
+    colours(&of.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.StrokeBrush()?.cast()?)
+}
+/// One tint for a panel and its island, `b` around both, in which each has the colours it has at rest: nothing changes when the glass
+/// takes the place of the liquid. They pass into each other in the gap.
+fn tint(c: &Compositor, chromes: [&Chrome; 2], [panel, island]: [Rect; 2], b: Rect) -> Result<CompositionLinearGradientBrush> {
+    let brush = c.CreateLinearGradientBrush()?;
+    brush.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+    brush.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+    let mut parts = vec![(chromes[0], panel)];
+    if island.y >= panel.bottom() {
+        parts.push((chromes[1], island));
+    } else if island.bottom() <= panel.y {
+        parts.insert(0, (chromes[1], island));
+    }
+    for (of, r) in parts {
+        for (at, col) in colours(&of.tint.Brush()?.cast()?)? {
+            let at = ((r.y + r.h * at - b.y) / b.h.max(1.0)).clamp(0.0, 1.0);
+            brush.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, col)?)?;
+        }
+    }
+    Ok(brush)
+}
+fn colours(b: &CompositionLinearGradientBrush) -> Result<Vec<(f32, windows::UI::Color)>> {
     let s = b.ColorStops()?;
     (0..s.Size()?).map(|i| s.GetAt(i).and_then(|s| Ok((s.Offset()?, s.Color()?)))).collect()
 }
@@ -104,11 +126,12 @@ impl Goo {
         let birth = Birth { island: blob(inner(island)), panel: blob(inner(panel)), back, scale, lift };
         let film = birth.film();
         let first = film.first().ok_or(E_NOTIMPL)?;
-        let geo = c.CreatePathGeometryWithPath(&path(gfx, &first.pieces)?)?;
+        // The line runs along the inside of the edge, and what is under it has to be there as well.
+        let geo = c.CreatePathGeometryWithPath(&path(gfx, &first.grown(0.5))?)?;
         let run = c.CreatePathKeyFrameAnimation()?;
         let even = c.CreateLinearEasingFunction()?;
         for f in &film {
-            run.InsertKeyFrameWithEasingFunction(f.at, &path(gfx, &f.pieces)?, &even)?;
+            run.InsertKeyFrameWithEasingFunction(f.at, &path(gfx, &f.grown(0.5))?, &even)?;
         }
         run.SetDuration(span(time))?;
         // The first or the last picture in which they are apart.
@@ -144,8 +167,11 @@ impl Goo {
         for v in [&look.backdrop, &look.tint] {
             let s = c.CreateSpriteVisual()?;
             let clear = look.clear.borrow().clone().filter(|_| v == &look.backdrop);
+            let m = clear.as_ref().map_or(0.0, |l| l.margin());
+            let b = b.inset(-m, -m);
             match clear {
                 Some(l) => s.SetBrush(&l.brush(c, (b.x, b.y))?.1)?,
+                None if v == &look.tint => s.SetBrush(&tint(c, [look, chromes[1]], [panel.rect, island.rect], b)?)?,
                 None => s.SetBrush(&v.Brush()?)?,
             }
             // A picture of the wallpaper is as big as the screen and has to stay where it is.

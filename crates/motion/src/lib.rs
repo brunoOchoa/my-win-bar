@@ -193,6 +193,10 @@ impl Motion {
     pub fn content_out(&self) -> Duration {
         self.time(80.0)
     }
+    /// Windows on their way to another place on the screen.
+    pub fn arrange(&self) -> Duration {
+        self.time(340.0)
+    }
     pub fn popover(&self) -> Duration {
         self.time(140.0)
     }

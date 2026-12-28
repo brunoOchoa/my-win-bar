@@ -9,7 +9,7 @@ use smooth_core::i18n::{plural, tr};
 use smooth_core::stash::{Sort, StashItem, StashKind};
 use smooth_core::{rect, Rect};
 
-const PAD: f32 = 18.0;
+use super::{BUTTON, FIELD, GAP, INSET, PAD};
 const TOP: f32 = 44.0;
 const LIST: f32 = 440.0;
 const ROW: f32 = 56.0;
@@ -21,7 +21,7 @@ const CELL: f32 = 138.0;
 pub const PAGE: usize = 6;
 
 pub fn size(ctx: Ctx) -> (f32, f32) {
-    (800.0f32.min(ctx.w - 24.0), (PAD + TOP + 12.0 + LIST + 12.0 + 20.0 + PAD).min(ctx.h - 24.0))
+    (800.0f32.min(ctx.w - 24.0), (PAD + TOP + GAP + LIST + GAP + 20.0 + PAD).min(ctx.h - 24.0))
 }
 fn grid(st: &State) -> bool {
     st.sort == Sort::Pictures
@@ -34,23 +34,23 @@ pub fn draw(ui: &mut Ui) {
     let sorts: Vec<_> = Sort::ALL.iter().map(|s| (sort_name(*s).to_string(), *s == st.sort, Act::Sort(*s))).collect();
     let w: f32 = sorts.iter().map(|s| ui.p.measure(&s.0, 12.5, 600) + 26.0).fold(0.0, f32::max) * sorts.len() as f32;
     ui.segments(top.cut_right(w.min(top.w * 0.55)), &sorts);
-    top.cut_right(10.0);
+    top.cut_right(GAP);
     // What is kept for good stays, so there has to be something else to clear.
     if st.clips.iter().any(|id| st.stash.get(*id).is_some_and(|i| !i.pinned)) {
         let b = top.cut_left(TOP);
-        top.cut_left(10.0);
+        top.cut_left(GAP);
         // The shape of the field it stands next to.
-        ui.p.fill(b, 24.0, c.well);
+        ui.p.fill(b, TOP / 2.0, c.well);
         ui.p.icon(g::DELETE, b, 16.0, c.dim);
         let clear = tr("Clear everything");
         // Without words on it, it says them when pointed at.
-        ui.spot(b, clear, 24.0, Act::StashClear).tip = Some(clear.to_string());
+        ui.spot(b, clear, TOP / 2.0, Act::StashClear).tip = Some(clear.to_string());
     }
     ui.field(top, Field::Clips, tr("Search what you copied"), Some(g::SEARCH), 15.0);
-    a.cut_top(12.0);
+    a.cut_top(GAP);
 
     let mut foot = a.cut_bottom(20.0);
-    a.cut_bottom(12.0);
+    a.cut_bottom(GAP);
     let n = plural(st.clips.len() as u64, "item", "items");
     let w = ui.p.measure(&n, 11.5, 400) + 4.0;
     ui.right(&n, foot.cut_right(w), 11.5, 400, c.faint);
@@ -69,7 +69,7 @@ pub fn draw(ui: &mut Ui) {
         }
         if !st.cfg.feeds.clipboard {
             ui.empty(rect(a.x, a.y, a.w, a.h - 40.0), g::STASH, tr("What you copy is not remembered"), tr("You decide that in the settings, under Privacy"));
-            ui.button(rect(a.cx() - 80.0, a.cy() + 26.0, 160.0, 32.0), None, tr("Open settings"), Kind::Normal, Act::Open(What::Settings(Page::Privacy)));
+            ui.button(rect(a.cx() - 80.0, a.cy() + 26.0, 160.0, BUTTON), None, tr("Open settings"), Kind::Normal, Act::Open(What::Settings(Page::Privacy)));
             return;
         }
         return ui.empty(a, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you"));
@@ -79,7 +79,7 @@ pub fn draw(ui: &mut Ui) {
         return;
     }
     let side = a.cut_right(a.w * 0.42);
-    a.cut_right(14.0);
+    a.cut_right(INSET);
     let pins = pins(st);
     ui.out.body = Some((a, st.clips.len() as f32 * ROW + if pins > 0 { HEAD * if pins < st.clips.len() { 2.0 } else { 1.0 } } else { 0.0 }));
     if let Some(i) = st.clips.get(st.selected).and_then(|id| st.stash.get(*id)) {
@@ -271,8 +271,8 @@ pub fn tile(ui: &Ui, i: &StashItem, r: Rect, radius: f32) {
 fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     let (st, c) = (ui.st, ui.c);
     ui.card(a);
-    let mut a = a.inset(12.0, 12.0);
-    let mut row = a.cut_bottom(36.0);
+    let mut a = a.inset(INSET, INSET);
+    let mut row = a.cut_bottom(BUTTON);
     let mut more = vec![(g::COPY, tr("Only copy"), Act::StashCopy(i.id))];
     match &i.kind {
         StashKind::Image(p) => more.extend([(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), (g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()))]),
@@ -283,11 +283,10 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     more.push(if i.pinned { (g::UNPIN, tr("Unpin"), Act::StashPin(i.id)) } else { (g::PIN, tr("Keep"), Act::StashPin(i.id)) });
     more.push((g::DELETE, tr("Delete"), Act::StashDelete(i.id)));
     for (glyph, label, act) in more.into_iter().rev() {
-        ui.icon_button(row.cut_right(36.0).center(34.0, 34.0), glyph, label, act).tip = Some(label.into());
+        ui.end_button(&mut row, glyph, label, act).tip = Some(label.into());
     }
-    row.cut_right(6.0);
     ui.button(row, None, tr("Paste"), Kind::Primary, Act::Paste(i.id));
-    a.cut_bottom(10.0);
+    a.cut_bottom(GAP);
 
     let mut facts = vec![ago(st, i.at), about(i)];
     if let Some(p) = i.picture.filter(|p| p.bytes > 0) {
@@ -312,7 +311,7 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     match &i.kind {
         StashKind::Text(t) => match i.color() {
             Some(col) => {
-                ui.p.fill(a, 12.0, col);
+                ui.p.fill(a, FIELD, col);
                 let ink = if col.luminance() > 0.4 { smooth_core::color::Color::BLACK } else { smooth_core::color::Color::WHITE };
                 ui.center(t.trim(), a, 22.0, 600, ink);
             }

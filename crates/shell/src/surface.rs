@@ -38,6 +38,11 @@ fn strip(i: i32, total: f32, k: f32) -> (f32, f32) {
     // A hair less than whole pixels, as layers round up.
     (y, (tile - 0.01 / k).min(total - y).max(1.0))
 }
+/// How far a list goes on below its place. Less than one is only what rounding leaves: such a list does not scroll, and
+/// what is last in it must not fade.
+fn beyond(total: f32, room: f32) -> f32 {
+    Some(total - room).filter(|d| *d >= 1.0).unwrap_or(0.0)
+}
 fn tile(k: f32) -> f32 {
     (TILE * k).round() / k
 }
@@ -180,7 +185,7 @@ impl Body {
         }
     }
     fn limit(&self) -> f32 {
-        (self.total - self.area.h).max(0.0)
+        beyond(self.total, self.area.h)
     }
     /// Put the mark on the right edge where the scrolling has got to.
     fn mark(&self, k: f32, spring: Option<Spring>) -> Result<()> {
@@ -954,6 +959,11 @@ impl Surface {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn what_rounding_leaves_does_not_scroll() {
+        assert_eq!((beyond(112.0, 111.99998), beyond(112.0, 111.4), beyond(100.0, 112.0)), (0.0, 0.0, 0.0));
+        assert_eq!(beyond(168.0, 112.0), 56.0);
+    }
     #[test]
     fn strips_meet_without_sharing_a_pixel() {
         for screen in [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 3.0] {

@@ -24,6 +24,10 @@ pub enum Key {
     Clips,
     /// Ctrl+Win+V: the volume of each app, and where the sound goes.
     Sound,
+    /// Ctrl+Win+G: share the screen among its windows, and again: in another way.
+    Arrange,
+    /// Ctrl+Win+Z: as they were before.
+    ArrangeBack,
     /// Alt+Tab pressed; true goes backwards.
     Switch(bool),
     /// Alt released: go to the chosen window.
@@ -266,9 +270,15 @@ impl Machine {
         }
         if self.win {
             let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
-            if !self.alt && ctrl && !self.shift && vk == 0x56 && on.win {
+            let both = match vk {
+                0x56 => Some(Key::Sound),
+                0x47 => Some(Key::Arrange),
+                0x5A => Some(Key::ArrangeBack),
+                _ => None,
+            };
+            if let Some(k) = both.filter(|_| !self.alt && ctrl && !self.shift && on.win) {
                 self.kept = true;
-                return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Sound) };
+                return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(k) };
             }
             if !self.alt && !ctrl {
                 let k = match vk {
@@ -574,6 +584,19 @@ mod tests {
             (On { win: false, ..ALL }, &[(CTRL, true), (LWIN, true), (V, true), (V, false), (LWIN, false), (CTRL, false)][..]),
         ] {
             assert!(run(&mut Machine::default(), &on, keys).iter().all(|v| *v == Verdict::default()));
+        }
+    }
+    #[test]
+    fn window_shortcuts() {
+        const CTRL: u16 = VK_LCONTROL.0;
+        for (vk, key) in [(0x47, Key::Arrange), (0x5A, Key::ArrangeBack)] {
+            let v = run(&mut Machine::default(), &ALL, &[(CTRL, true), (LWIN, true), (vk, true), (vk, true), (vk, false), (LWIN, false)]);
+            assert_eq!(v[2], Verdict { swallow: true, mask: true, key: Some(key) });
+            assert_eq!((v[3].key, v[4].swallow, v[5].key), (None, true, None));
+            // Win+G is the Game Bar, and Ctrl+Z what it always was.
+            for keys in [&[(LWIN, true), (vk, true), (vk, false)][..], &[(CTRL, true), (vk, true), (vk, false)][..]] {
+                assert!(run(&mut Machine::default(), &ALL, keys).iter().all(|v| v.key.is_none() && !v.swallow));
+            }
         }
     }
     #[test]
