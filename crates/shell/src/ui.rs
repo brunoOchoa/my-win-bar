@@ -280,17 +280,18 @@ impl<'a, 'p> Ui<'a, 'p> {
             Kind::Quiet => (Color::BLACK.alpha(0.0), self.c.dim),
         };
         let q = r.h / 2.0;
+        let size = if r.h <= crate::views::BUTTON { 12.0 } else { 13.0 };
         self.p.fill(r, q, bg);
         match glyph {
             Some(gl) if label.is_empty() => self.p.icon(gl, r, 14.0, fg),
             Some(gl) => {
-                let w = self.p.measure(label, 13.0, 600) + 22.0;
+                let w = self.p.measure(label, size, 600) + 22.0;
                 let mut row = r.center(w.min(r.w - 12.0), r.h);
                 self.p.icon(gl, row.cut_left(16.0), 14.0, fg);
                 row.cut_left(6.0);
-                self.text(label, row, 13.0, 600, fg);
+                self.text(label, row, size, 600, fg);
             }
-            None => self.center(label, r.inset(8.0, 0.0), 13.0, 600, fg),
+            None => self.center(label, r.inset(8.0, 0.0), size, 600, fg),
         }
         self.spot(r, label, q, act)
     }

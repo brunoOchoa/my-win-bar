@@ -36,6 +36,26 @@ A barra fica embaixo, com espaço reservado, e só no monitor principal. Os outr
 - [x] Abrir junto com o Windows: chave `Run` do usuário, valor `Smooth`, com `--home` apontando para `target\dados` (`start_line` em `install.rs`).
   Falta ver em uma entrada de verdade no Windows. Usa `target\fast\smooth.exe`: um `cargo clean` apaga o programa e os dados.
 
+## Tarefa conjunta: as mesmas medidas em todos os painéis
+Pedida pelo dono do projeto em 28 de dezembro de 2026, depois de acertar os painéis do Claude. Fazer todos de uma vez, comparando as imagens
+antes e depois. As constantes já existem em `crates/shell/src/views/mod.rs` e `views/widgets.rs`.
+
+| O quê | Medida | Onde está |
+|---|---|---|
+| Margem do painel | 18 nos quatro lados | `PAD` (quick e switcher ainda usam 16; update usa 22) |
+| Entre cartões, opções e botões | 8 | `GAP` |
+| Dentro do cartão, até a borda | 14 nos quatro lados | `INSET` |
+| Cartão que começa e termina em texto | 8 em cima e 10 embaixo, que o olho vê como 14 | `ABOVE`, `BELOW` |
+| Título de uma parte (como "Sessões") | 12 em cima e 12 embaixo do botão | `AIR` |
+| Altura dos botões, também dos redondos | 26, com letra 12 | `BUTTON` |
+| Canto do cartão | 22 | `Ui::card` |
+| Canto de opções e caixas de texto | 12 | `FIELD` |
+| Letras | título 15, nome 13 a 13,5, texto 12 a 13, apoio 11,5 | |
+
+Regras: a borda direita de ícones, números e botões cai na mesma linha; textos lado a lado usam o mesmo tamanho; medir em `--render` com
+`scale=2`. Painéis que faltam: memória, processador, rede, som, Wi-Fi e Bluetooth, clima, mídia, início, área de transferência, ajustes,
+avisos, Alt+Tab e atualização.
+
 ## Depois
 1. ~~Visual Fumê: cores, tamanhos menores, bordas mais redondas.~~ Feito. As cores estão em `Palette::new` (`crates/shapes/src/color.rs`), os cantos em
    `views::radius` e as medidas da barra no começo de `views/bar.rs`. Ficou de fora a fonte do protótipo (`design/prototipo/fonts`).

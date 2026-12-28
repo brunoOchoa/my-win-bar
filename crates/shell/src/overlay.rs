@@ -10,7 +10,7 @@ use smooth_compose::goo::{Cling, Pool};
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::reel::{Card, Look};
-use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Reel, Shape, Thumbs};
+use smooth_compose::{Backdrop, Behind, Below, Bitmap, Gfx, Glass, GlassStyle, Layer, Reel, Shape, Thumbs};
 use smooth_core::color::Color;
 use smooth_core::config::{Edge, Island};
 use smooth_core::{rect, Rect};
@@ -161,6 +161,8 @@ pub struct Overlay {
     wall: Option<Layer>,
     lens: Lens,
     thumbs: Thumbs,
+    /// The windows behind the glass, when it is clear enough to see them.
+    behind: Option<Behind>,
     thumbs_at: Option<Instant>,
     thumbs_for: Vec<(isize, Rect)>,
     /// The windows of Alt+Tab. It draws where `thumbs` would, so there is only one of them at a time.
@@ -238,6 +240,7 @@ impl Overlay {
             wall: None,
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
+            behind: None,
             thumbs_at: None,
             thumbs_for: vec![],
             reel: None,
@@ -293,8 +296,15 @@ impl Overlay {
                 self.wall = Some(l);
                 Backdrop::Wallpaper(brush)
             }
+            None if st.pal.blur > 0.0 => {
+                if self.behind.is_none() {
+                    self.behind = Behind::new(&self.gfx, self.show, (self.m.w as f32, self.m.h as f32));
+                }
+                self.behind.as_ref().map_or(Backdrop::Live, |b| Backdrop::Clear(b.surface.clone()))
+            }
             None => Backdrop::Live,
         };
+        let done = self.behind.take_if(|_| !matches!(backdrop, Backdrop::Clear(_)));
         self.sticky = None;
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
@@ -308,6 +318,9 @@ impl Overlay {
             s.redo(&cx, &self.style)?;
         }
         self.target = None;
+        // Only now nothing looks through it any more.
+        drop(done);
+        self.look_behind();
         Ok(())
     }
 
@@ -495,7 +508,7 @@ impl Overlay {
                 (Some(_), None) => {
                     let s = slot.take().unwrap();
                     let into = glass(was).filter(|_| drips && !motion.drip(true).is_zero());
-                    if !into.is_some_and(|g| s.glass.drain(g, &self.bars, self.scale, motion.drip(true)).is_ok()) {
+                    if into.is_none_or(|g| s.glass.drain(g, &self.bars, self.scale, motion.drip(true)).is_err()) {
                         s.glass.dry();
                         s.glass.pop_out(motion.popover().mul_f32(0.8))?;
                     }
@@ -513,7 +526,26 @@ impl Overlay {
             self.pictures(motion);
         }
         self.mask(st);
+        self.look_behind();
         Ok(())
+    }
+    /// Find out what lies under the glass. Only that is followed: a film elsewhere on the screen is nothing to us.
+    pub fn look_behind(&mut self) {
+        let Some(b) = &mut self.behind else { return };
+        if self.side == Side::Gone {
+            return b.set(&[]);
+        }
+        let surfaces = self.bar.iter().map(|b| &b.1).chain(self.cards.iter().map(|c| &c.1)).chain(self.leaving.iter().map(|l| &l.0));
+        let glass: Vec<Rect> = surfaces.chain([&self.pop, &self.sheet, &self.cargo].into_iter().flatten()).map(|s| px(s.rect, self.scale).inset(-24.0, -24.0)).collect();
+        let (x, y) = (self.m.x as f32, self.m.y as f32);
+        let screen = rect(x, y, self.m.w as f32, self.m.h as f32);
+        let under = |r: &Rect| {
+            let r = r.offset(-x, -y);
+            glass.iter().any(|g| r.x < g.right() && r.right() > g.x && r.y < g.bottom() && r.bottom() > g.y)
+        };
+        let list = smooth_platform::wins::below(self.show, screen).into_iter().filter(|w| under(&w.1));
+        let list: Vec<Below> = list.map(|(hwnd, r, alpha)| Below { hwnd, at: ((r.x - x) as i32, (r.y - y) as i32), size: (r.w as i32, r.h as i32), alpha }).collect();
+        b.set(&list);
     }
 
     /// The messages that have just come, on top of each other or spread out from the pill.

@@ -242,6 +242,10 @@ pub enum Act {
     FreeMemory,
     /// Let it do what it asks for, or not: the key of the question.
     ClaudeAnswer(String, bool),
+    /// Choose one of the options of a question.
+    ClaudePick(String, usize),
+    /// To the next question, or send the answers; or back to the one before.
+    ClaudeStep(String, bool),
     /// Ask for a new version now.
     LookForUpdate,
     Update,
@@ -470,6 +474,10 @@ pub struct State {
     pub accounts: Vec<Plan>,
     /// The open sessions of Claude Code. Up to date while somebody looks at them or one of them waits.
     pub sessions: Vec<smooth_core::claude::Session>,
+    /// The news that opened the panel by itself. Then the panel shows nothing else.
+    pub told: Option<smooth_core::claude::News>,
+    /// What has been chosen of the questions of a session.
+    pub picks: Option<smooth_core::claude::Picks>,
     /// Memory is being freed (`Err`) or so much was, since its panel was opened.
     pub freed: Option<Result<u64, ()>>,
     pub found: crate::jobs::Found,
@@ -572,6 +580,8 @@ impl State {
             screen: Default::default(),
             accounts: vec![],
             sessions: vec![],
+            told: None,
+            picks: None,
             freed: None,
             found: Default::default(),
             github: vec![],

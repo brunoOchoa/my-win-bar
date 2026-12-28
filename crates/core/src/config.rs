@@ -272,6 +272,8 @@ pub struct Alerts {
     pub agents: Agents,
     /// Sessions of Claude Code. Its hooks have to be there too.
     pub claude: Agents,
+    /// Their news opens a panel by itself, for a moment.
+    pub claude_opens: bool,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
     pub muted: Vec<String>,
@@ -411,7 +413,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, claude: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, claude: Agents::Off, claude_opens: true, shots: true, muted: vec![] }
     }
 }
 impl Default for Games {

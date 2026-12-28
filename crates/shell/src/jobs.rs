@@ -391,6 +391,10 @@ fn age(p: &std::path::Path) -> Option<i64> {
     Some(p.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64)
 }
 /// What each session of Claude Code said last, and when.
+/// What was chosen from the options of a question, for the hook that waits for it.
+pub fn claude_picked(key: &str) -> PathBuf {
+    claude_news().join(format!("{key}.answer"))
+}
 #[derive(Clone, Default)]
 pub struct Heard {
     pub said: HashMap<String, (smooth_core::claude::News, i64)>,
@@ -447,6 +451,7 @@ pub fn sessions(heard: &Heard) -> Vec<smooth_core::claude::Session> {
             s.told(n, *at, file.as_ref().map_or(0, |f| f.1));
         }
         s.context = file.and_then(|f| f.2).map(|(model, n)| {
+            s.model = model.clone();
             let window = heard.windows.get(&model).copied().filter(|w| *w >= n);
             (n, window.map_or(0, |w| smooth_core::claude::room(&model, w, n, &settings)))
         });

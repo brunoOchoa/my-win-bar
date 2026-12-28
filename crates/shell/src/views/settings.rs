@@ -339,6 +339,9 @@ fn rows(l: &mut List, p: Page) {
             let now = if st.claude_hooked { cfg.alerts.claude } else { Agents::Off };
             let ways = [(tr("Off"), Agents::Off), (tr("When needed"), Agents::Needed), (tr("Also when done"), Agents::All)];
             l.choose(tr("Sessions"), tr("A card tells, a click goes to its window"), &ways.map(|(n, a)| (n.to_string(), now == a, Act::ClaudeNews(a))));
+            if now != Agents::Off {
+                l.toggle(tr("Open the panel"), tr("It opens by itself for a moment, large enough to act on"), cfg.alerts.claude_opens, |c| c.alerts.claude_opens ^= true);
+            }
             l.section(tr("From other programs"));
             for id in &cfg.alerts.muted {
                 let k = id.clone();

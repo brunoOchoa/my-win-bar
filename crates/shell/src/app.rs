@@ -176,6 +176,8 @@ pub struct App {
     agents_at: Option<(u64, std::time::SystemTime)>,
     /// When sessions of Claude Code last asked for something.
     asked: HashMap<String, Instant>,
+    /// Sessions that began to wait while the user looked at their window.
+    looked: Vec<String>,
     heard: jobs::Heard,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
@@ -303,6 +305,7 @@ impl App {
             used_up: HashMap::new(),
             agents_at: None,
             asked: HashMap::new(),
+            looked: vec![],
             heard: jobs::Heard { windows: store::load(&jobs::claude_models()), ..Default::default() },
             hover: None,
             pointer: None,
@@ -456,6 +459,9 @@ impl App {
         self.timers.iter().map(|t| t.1).chain(next).min()
     }
 
+    fn look_behind(&mut self) {
+        self.screens.iter_mut().for_each(Overlay::look_behind);
+    }
     fn refresh(&mut self, dirty: u32) {
         let mut failed = false;
         for s in &mut self.screens {
@@ -621,6 +627,7 @@ impl App {
             Tick::Windows => {
                 self.windows();
                 self.look_around();
+                self.look_behind();
             }
             Tick::Passing => {
                 if let Some(p) = self.passing.take() {
@@ -633,6 +640,7 @@ impl App {
             Tick::Haul => self.haul(),
             Tick::Look => {
                 self.look_around();
+                self.look_behind();
                 self.after(Tick::Look, 2000);
             }
             Tick::Cover => taskbar::cover_again(),
@@ -869,7 +877,7 @@ impl App {
             self.activated();
             for s in &self.screens {
                 // A tray app's own popup must be free to appear over Quick settings.
-                if !self.tray_menu.as_ref().is_some_and(|menu| menu.input == s.input) {
+                if self.tray_menu.as_ref().is_none_or(|menu| menu.input != s.input) {
                     s.raise();
                 }
             }
@@ -941,6 +949,7 @@ impl App {
             self.st.active = h;
             self.st.attention.remove(&h);
             self.dirty |= topic::APPS;
+            self.left_waiting();
         }
         self.used.0 = self.st.owner.get(&h).cloned().unwrap_or_default();
     }
@@ -1015,6 +1024,7 @@ impl App {
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
+                self.look_behind();
                 if self.game {
                     self.after(Tick::Windows, 40);
                 }
@@ -1414,7 +1424,7 @@ impl App {
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
     fn reserve(&mut self) {
         let c = &self.st.cfg;
-        wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
+        wins::FOLLOW.store(c.bar.hide == Hide::Covered || self.st.pal.blur > 0.0, Relaxed);
         let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
         for s in &mut self.screens {
             s.reserve(&self.st, on);
@@ -1718,6 +1728,7 @@ impl App {
             }
         }
         let fresh = self.panel() != Some(&what);
+        self.st.told = None;
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.passing = None;
@@ -1825,6 +1836,7 @@ impl App {
         self.close_menu();
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
+        self.st.told = None;
         if p.what == What::Switcher {
             self.clear_switch();
         }
@@ -2101,7 +2113,9 @@ impl App {
             let _ = store::save(&jobs::claude_models(), &self.heard.windows);
         }
         // It asks and a moment later says that it waits for permission: that is the same thing.
-        if n.phase == Phase::Approval && n.ask.is_none() && self.asked.get(&n.session).is_some_and(|t| t.elapsed() < Duration::from_secs(15)) {
+        // So is a question that is told of twice, once with the options to choose from.
+        let known = self.heard.said.get(&n.session).is_some_and(|(o, _)| o.ask.is_some());
+        if (n.phase == Phase::Approval || n.phase == Phase::Question && known) && n.ask.is_none() && self.asked.get(&n.session).is_some_and(|t| t.elapsed() < Duration::from_secs(15)) {
             return;
         }
         self.asked.retain(|s, t| *s != n.session && t.elapsed() < Duration::from_secs(15));
@@ -2111,9 +2125,33 @@ impl App {
         self.heard.said.insert(n.session.clone(), (n.clone(), util::now()));
         // Whatever it said before is over.
         self.st.stack.forget(&n.session);
+        self.told_over(&n.session, n.phase == Phase::Working);
+        self.looked.retain(|s| *s != n.session);
         let looking = self.window_of(&n.pids).is_some_and(|h| h == wins::foreground());
+        if looking && n.phase.waits() {
+            self.looked.push(n.session.clone());
+        }
+        self.spread(n, looking);
+    }
+    /// The user went elsewhere: whoever still waits in the window that was left says so now.
+    fn left_waiting(&mut self) {
+        let front = wins::foreground();
+        for s in std::mem::take(&mut self.looked) {
+            let Some(n) = self.heard.said.get(&s).map(|n| n.0.clone()).filter(|n| n.phase.waits()) else { continue };
+            if self.window_of(&n.pids).is_some_and(|h| h == front) {
+                self.looked.push(s);
+            } else {
+                self.spread(n, false);
+            }
+        }
+    }
+    /// The news, where they can be seen.
+    fn spread(&mut self, n: smooth_core::claude::News, looking: bool) {
         if !n.phase.wanted(self.st.cfg.alerts.claude) || looking || self.quiet() || !self.st.cfg.alerts.in_pill {
             self.let_be(&n);
+            return;
+        }
+        if self.tell(&n) {
             return;
         }
         // The folder is the title already when nobody has given it a name.
@@ -2135,6 +2173,36 @@ impl App {
         let card = self.stack(note, secs);
         self.st.stack.sessions.insert(card, n);
     }
+    /// Open the panel of the AI part of the bar for this news, without the keyboard, for a moment. `false` when it would be in the
+    /// way of something, or there is nowhere to open it: then a card has to do.
+    fn tell(&mut self, n: &smooth_core::claude::News) -> bool {
+        let what = What::Widget(Island::Ai);
+        // Where the pointer is, or else on any screen that has the bar.
+        let here = self.here();
+        let place = |s: &crate::overlay::Overlay| (s.side == Side::Here).then(|| s.island(Island::Ai)).flatten().map(|r| (s.m.id, r));
+        let place = self.screen(here).and_then(place).or_else(|| self.screens.iter().find_map(place));
+        let same = self.soft && self.st.told.as_ref().is_some_and(|t| t.session == n.session || !t.phase.waits());
+        let free = self.shown.panel.is_none() || same;
+        let calm = !self.game && self.shown.menu.is_none() && matches!(self.grab, crate::input::Grab::None);
+        let (Some((monitor, from)), true, true, true) = (place, self.st.cfg.alerts.claude_opens, free, calm) else { return false };
+        self.st.sessions = jobs::sessions(&self.heard);
+        self.st.told = Some(n.clone());
+        self.st.monitor = monitor;
+        self.open_soft(what, monitor, from);
+        self.dirty |= topic::LIMITS;
+        crate::uia::announce(self, &format!("Claude Code: {} {}", crate::views::bar::doing(n.phase), n.text));
+        // Whoever waits may wait a little longer to be seen.
+        let secs = self.st.cfg.alerts.seconds.max(if n.phase.waits() { 30 } else { 12 });
+        self.later(Tick::Unhover, secs as u64 * 1000);
+        self.after(Tick::Sessions, 2000);
+        true
+    }
+    /// What the panel opened for is no longer so.
+    fn told_over(&mut self, session: &str, over: bool) {
+        if over && self.soft && self.st.told.as_ref().is_some_and(|t| t.session == session) {
+            self.close(false);
+        }
+    }
     /// Nobody will answer from here, so a terminal need not wait. The Claude app asks anyway.
     pub fn let_be(&self, n: &smooth_core::claude::News) {
         if let Some(a) = n.ask.as_ref().filter(|_| n.host.is_empty() || self.st.cfg.alerts.claude == Agents::Off) {
@@ -2143,6 +2211,7 @@ impl App {
     }
     /// Questions nobody waits for any more: they were answered elsewhere, or that took too long.
     fn settled(&mut self, over: &[String]) {
+        let mut gone = vec![];
         for (n, at) in self.heard.said.values_mut() {
             let Some(a) = n.ask.take_if(|a| over.contains(&a.key) || !util::asked(&a.key)) else { continue };
             util::answer(&a.key, None);
@@ -2150,19 +2219,53 @@ impl App {
                 n.phase = Phase::Working;
             }
             self.st.stack.forget(&n.session);
+            gone.push(n.session.clone());
             self.dirty |= topic::NOTES | topic::LIMITS;
         }
+        for s in gone {
+            self.told_over(&s, true);
+        }
     }
-    /// Tell a session whether it may.
-    pub fn answer(&mut self, key: &str, yes: bool, at: crate::acts::At) {
+    /// Something was chosen. Once all questions have an answer, it goes to the session.
+    pub fn pick(&mut self, key: &str, how: impl FnOnce(&mut smooth_core::claude::Picks, &smooth_core::claude::Ask) -> bool, at: crate::acts::At) {
+        let found = self.heard.said.values().find_map(|(n, _)| Some((n.session.clone(), n.ask.clone().filter(|a| a.key == key)?)));
+        let Some((session, ask)) = found else { return };
+        // The second half of a double click would answer the next question, too.
+        if self.asked.get(&session).is_some_and(|t| t.elapsed() < Duration::from_millis(400)) {
+            return;
+        }
+        let mut picks = self.st.picks.take().filter(|p| p.key == key).unwrap_or_else(|| smooth_core::claude::Picks::new(&ask));
+        let was = picks.at;
+        let all = how(&mut picks, &ask);
+        self.dirty |= topic::NOTES | topic::LIMITS;
+        if !all {
+            if picks.at != was {
+                self.asked.insert(session, Instant::now());
+            }
+            self.st.picks = Some(picks);
+            return;
+        }
+        let file = jobs::claude_picked(key);
+        if store::write_atomic(&file, picks.answers(&ask).to_string().as_bytes()).is_err() {
+            self.st.picks = Some(picks);
+            return;
+        }
+        self.asked.remove(&session);
+        if !self.answer(key, true, at) {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+    /// Tell a session whether it may. `false` when nobody waited for that any more.
+    pub fn answer(&mut self, key: &str, yes: bool, at: crate::acts::At) -> bool {
         let asks = |n: &smooth_core::claude::News| n.ask.as_ref().is_some_and(|a| a.key == key);
-        let Some(n) = self.heard.said.values().map(|n| &n.0).find(|n| asks(n)).cloned() else { return };
+        let Some(n) = self.heard.said.values().map(|n| &n.0).find(|n| asks(n)).cloned() else { return false };
         // A click that was meant for something else, just before this came.
         if self.asked.get(&n.session).is_some_and(|t| t.elapsed() < Duration::from_millis(700)) {
-            return;
+            return false;
         }
         let heard = util::answer(key, Some(yes));
         self.st.stack.forget(&n.session);
+        self.told_over(&n.session, true);
         self.dirty |= topic::NOTES | topic::LIMITS;
         if let Some((n, _)) = self.heard.said.get_mut(&n.session) {
             (n.ask, n.phase) = (None, Phase::Working);
@@ -2172,6 +2275,7 @@ impl App {
             // Too late for an answer from here.
             self.go_to(&n.host, &n.pids, at);
         }
+        heard
     }
     /// The window a session of Claude Code is in: that of the nearest program that has one.
     pub fn window_of(&self, pids: &[u32]) -> Option<isize> {

@@ -293,6 +293,12 @@ impl App {
                     self.after(Tick::Tip, 60);
                 }
                 _ if over_it => self.cancel(Tick::Unhover),
+                // It came by itself: a pointer elsewhere says nothing, and one that has left it may come back.
+                _ if self.st.told.is_some() => {
+                    if !self.waiting(Tick::Unhover) {
+                        self.after(Tick::Unhover, 3000);
+                    }
+                }
                 _ => self.after(Tick::Unhover, 260),
             }
             if windows.is_none() && spot.as_ref().is_some_and(|s| s.1.is_some()) {

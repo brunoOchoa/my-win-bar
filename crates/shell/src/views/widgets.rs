@@ -2,8 +2,10 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
+use smooth_compose::painter::Shared;
 use smooth_core::agents::Phase;
-use smooth_core::claude::Session;
+use smooth_core::claude::{News, Session};
+use smooth_core::color::{rgb, Color, Palette};
 use smooth_core::config::{Count, Island, Seat};
 use smooth_core::date::{Date, DAY};
 use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
@@ -12,6 +14,7 @@ use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
 use smooth_platform::wins::Win;
 
+use super::{BUTTON, GAP, INSET};
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
@@ -32,7 +35,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0 + if *i == Island::Memory { 44.0 } else { 0.0 }),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
-            Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() && st.sessions.is_empty() { 210.0 } else { plans_height(st) + sessions_height(st) - 10.0 }).min(max).min(620.0)),
+            Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() && st.sessions.is_empty() { 210.0 } else { plans_height(st) + sessions_height(st) - GAP }).min(max).min(620.0)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
@@ -148,7 +151,10 @@ pub fn draw(ui: &mut Ui, w: &What) {
             a.cut_top(6.0);
             ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
         }
-        Island::Ai => limits(ui, a),
+        Island::Ai => match &st.told {
+            Some(n) => told(ui, a, n),
+            None => limits(ui, a),
+        },
         Island::Github => github(ui, a),
         Island::ScreenTime => screen(ui, a),
         Island::Wallpaper => {
@@ -292,7 +298,9 @@ fn trouble(p: &Plan, now: i64) -> Option<String> {
 }
 fn plan_height(p: &Plan, now: i64) -> f32 {
     let lines = trouble(p, now).is_some() as u8 + (p.spare > 0) as u8;
-    26.0 + HEAD + p.windows.len() as f32 * LIMIT + lines as f32 * LINE + 10.0
+    // Below the last bar there is nothing to keep clear of.
+    let end = if lines == 0 && !p.windows.is_empty() { 12.0 } else { 8.0 };
+    INSET * 2.0 + HEAD + p.windows.len() as f32 * LIMIT - end + lines as f32 * LINE + GAP
 }
 fn plans_height(st: &State) -> f32 {
     plans(st).map(|p| plan_height(p, utc(st))).sum()
@@ -300,7 +308,7 @@ fn plans_height(st: &State) -> f32 {
 
 fn limits(ui: &mut Ui, mut a: Rect) {
     let st = ui.st;
-    let gear = rect(a.right() - 26.0, a.y - 3.0, 30.0, 30.0);
+    let gear = rect(a.right() - 22.5, a.y - 3.0, 30.0, 30.0);
     let what = if st.cfg.ai.count == Count::Left { tr("what is left") } else { tr("what is used") };
     let w = ui.p.measure(tr("AI limits"), 15.0, 600) + 9.0;
     ui.text(what, rect(a.x + w, a.y + 1.0, a.w - w - 30.0, 24.0), 12.5, 400, ui.c.faint);
@@ -313,20 +321,29 @@ fn limits(ui: &mut Ui, mut a: Rect) {
         ui.button(foot, None, tr("Choose sources"), Kind::Normal, Act::Open(What::Settings(Page::Ai)));
         return;
     }
-    ui.out.body = Some((a, plans_height(st) + sessions_height(st) - 10.0));
+    ui.out.body = Some((a, plans_height(st) + sessions_height(st) - GAP));
 }
-const SESSIONS: f32 = 28.0;
-const SESSION: f32 = 62.0;
+/// The heading, with air above and below its button.
+/// The gap of the card before it is part of the air above.
+const SESSIONS: f32 = AIR - GAP + BUTTON + AIR;
+const AIR: f32 = 12.0;
+/// One of them, with the gap below it.
+const SESSION: f32 = ABOVE + 38.0 + BELOW + GAP;
+/// Letters do not fill their line: with this they are as far from the top and the bottom of the card as from its sides.
+const ABOVE: f32 = INSET - 6.0;
+const BELOW: f32 = INSET - 4.0;
+/// How wide the inside of a card is.
+const INSIDE: f32 = 404.0 - (PAD + INSET) * 2.0;
 fn sessions_height(st: &State) -> f32 {
     if st.sessions.is_empty() {
         0.0
     } else {
-        SESSIONS + st.sessions.iter().map(session_height).sum::<f32>()
+        SESSIONS + st.sessions.iter().map(|s| session_height(st, s)).sum::<f32>()
     }
 }
 const CONTEXT: f32 = 20.0;
-fn session_height(s: &Session) -> f32 {
-    SESSION + if s.context.is_some() { CONTEXT } else { 0.0 } + s.ask.as_ref().map_or(0.0, super::ask_height)
+fn session_height(st: &State, s: &Session) -> f32 {
+    SESSION + if s.context.is_some() { CONTEXT } else { 0.0 } + s.ask.as_ref().map_or(0.0, |a| GAP + super::ask_height(st, a, INSIDE) + INSET - BELOW)
 }
 /// 313k, 1.2M.
 fn tokens(n: u64) -> String {
@@ -336,6 +353,131 @@ fn tokens(n: u64) -> String {
         _ => format!("{:.1}M", n as f64 / 1e6),
     }
 }
+/// The colour of Claude, for what leads there.
+const CLAY: Color = rgb(0xd97757);
+fn phase_color(c: &Palette, p: Phase) -> Color {
+    match p {
+        Phase::Question | Phase::Approval => c.warn,
+        Phase::Failed => c.bad,
+        Phase::Done => c.good,
+        Phase::Working => c.accent,
+        Phase::Idle => c.faint,
+    }
+}
+/// How full the head of a session is: a bar, and the same in figures.
+fn context(ui: &mut Ui, mut l: Rect, (n, most): (u64, u64)) {
+    let c = ui.c;
+    let v = if most > 0 { n as f32 / most as f32 } else { 0.0 };
+    let said = if most > 0 { format!("{} · {}", percent(v), tokens(n)) } else { tokens(n) };
+    let w = ui.p.measure(tr("Context"), 11.5, 400) + 10.0;
+    ui.text(tr("Context"), l.cut_left(w), 11.5, 400, c.faint);
+    ui.right(&said, l.cut_right(ui.p.measure("88% · 888k", 11.5, 400) + 10.0), 11.5, 400, if v > 0.8 { load_color(&c, v) } else { c.dim });
+    if most > 0 {
+        let b = rect(l.x, l.cy() - 2.0, l.w, 5.0);
+        ui.p.fill(b, 2.5, load_track(&c, v));
+        ui.p.fill(rect(b.x, b.y, (b.w * v.min(1.0)).max(5.0), b.h), 2.5, load_color(&c, v));
+    }
+}
+
+const TOLD: f32 = 344.0;
+const TOLD_HEAD: f32 = 30.0;
+const TOLD_TEXT: f32 = 12.5;
+/// Below its head. A line of text brings some air of its own.
+fn told_air(n: &News) -> f32 {
+    if n.ask.as_ref().is_some_and(|a| a.questions.is_empty()) {
+        AIR
+    } else {
+        GAP
+    }
+}
+/// What there is to read, when it is not about a permission: that has its own frame.
+fn told_text(n: &News) -> &str {
+    match (&n.ask, n.full.is_empty()) {
+        (Some(_), _) => "",
+        (None, true) => &n.text,
+        (None, false) => &n.full,
+    }
+}
+fn told_text_height(sh: &Shared, n: &News) -> f32 {
+    match told_text(n) {
+        "" => 0.0,
+        t => sh.measure(t, TOLD_TEXT, 400, Some(TOLD - PAD * 2.0)).1.ceil().min(176.0) + GAP,
+    }
+}
+fn told_session<'a>(st: &'a State, n: &News) -> Option<&'a Session> {
+    st.sessions.iter().find(|s| s.id == n.session)
+}
+pub fn told_size(st: &State, sh: &Shared) -> (f32, f32) {
+    let Some(n) = &st.told else { return (TOLD, 200.0) };
+    let ask = n.ask.as_ref().map_or(0.0, |a| super::ask_height(st, a, TOLD - PAD * 2.0) + GAP);
+    let full = if told_session(st, n).is_some_and(|s| s.context.is_some()) { CONTEXT + GAP } else { 0.0 };
+    (TOLD, PAD * 2.0 + TOLD_HEAD + told_air(n) + told_text_height(sh, n) + ask + full + BUTTON)
+}
+/// The news of one session, large enough to act on.
+fn told(ui: &mut Ui, mut a: Rect, n: &News) {
+    let (st, c) = (ui.st, ui.c);
+    let s = told_session(st, n);
+    let mut h = a.cut_top(TOLD_HEAD);
+    a.cut_top(told_air(n));
+    claude_icon(ui, h.cut_left(30.0).center(30.0, 30.0));
+    h.cut_left(10.0);
+    let model = smooth_core::claude::model_name(s.map(|s| s.model.as_str()).filter(|m| !m.is_empty()).unwrap_or(&n.model));
+    if !model.is_empty() {
+        let w = ui.p.measure(&model, 11.5, 600) + 20.0;
+        let chip = h.cut_right(w).center(w, 24.0);
+        ui.p.fill(chip, 12.0, c.track);
+        ui.center(&model, chip, 11.5, 600, c.text);
+        h.cut_right(10.0);
+    }
+    let title = [n.name.as_str(), s.map_or("", |s| s.name.as_str()), n.project.as_str(), "Claude Code"].into_iter().find(|t| !t.is_empty()).unwrap_or_default();
+    ui.text(title, rect(h.x, h.y - 3.0, h.w, 19.0), 13.5, 600, c.text);
+    ui.p.circle(h.x + 3.5, h.y + 24.0, 3.5, phase_color(&c, n.phase));
+    let below = match &n.ask {
+        Some(w) if w.questions.is_empty() => format!("{} · {}", doing(n.phase), w.tool),
+        _ if title == n.project || n.project.is_empty() => doing(n.phase).to_string(),
+        _ => format!("{} · {}", doing(n.phase), n.project),
+    };
+    ui.text(&below, rect(h.x + 12.0, h.y + 15.0, h.w - 12.0, 18.0), 12.0, 400, c.dim);
+
+    let mut foot = a.cut_bottom(BUTTON);
+    a.cut_bottom(GAP);
+    if let Some(v) = s.and_then(|s| s.context) {
+        let l = a.cut_bottom(CONTEXT);
+        context(ui, l, v);
+        a.cut_bottom(GAP);
+    }
+    if let Some(w) = &n.ask {
+        super::ask(ui, a, w, Act::ClaudeGo(n.session.clone()));
+    } else {
+        ui.para(told_text(n), a, TOLD_TEXT, c.text);
+    }
+    let all = foot.cut_left(ui.p.measure(tr("All sessions"), 12.0, 600) + 26.0);
+    foot.cut_left(GAP);
+    ui.button(all, None, tr("All sessions"), Kind::Normal, Act::Open(What::Widget(Island::Ai)));
+    let b = foot.cut_right(claude_width(ui, tr("Open in Claude")).min(foot.w));
+    to_claude(ui, b, tr("Open in Claude"), Act::ClaudeGo(n.session.clone()));
+}
+/// The Claude app lends its icon, if it is here.
+fn claude_icon(ui: &mut Ui, r: Rect) {
+    match ui.st.apps.iter().find(|a| a.name == "Claude") {
+        Some(a) => ui.picture(&IconRef::App(a.id.clone()), r),
+        None => letter(ui.p, &ui.c, "Claude", r),
+    }
+}
+fn claude_width(ui: &Ui, label: &str) -> f32 {
+    ui.p.measure(label, 12.0, 600) + 17.0 + 25.0
+}
+/// A button in the colour of Claude, no wider than it has to be.
+fn to_claude(ui: &mut Ui, r: Rect, label: &str, act: Act) {
+    let ink = rgb(0x1c0d08);
+    ui.p.fill(r, r.h / 2.0, CLAY);
+    let mut row = r.inset(12.0, 0.0);
+    ui.p.icon(g::WINDOW, row.cut_left(12.0), 11.0, ink);
+    row.cut_left(5.0);
+    ui.text(label, row, 12.0, 600, ink);
+    ui.spot(r, label, r.h / 2.0, act);
+}
+
 /// The open sessions of Claude Code; a click goes there.
 fn sessions(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
@@ -343,72 +485,64 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
         return;
     }
     let mut h = a.cut_top(SESSIONS);
-    ui.right("Claude Code", h.cut_right(120.0).inset(4.0, 0.0), 12.0, 400, c.faint);
-    ui.text(tr("Sessions"), h.inset(4.0, 0.0), 12.5, 600, c.dim);
+    h.cut_top(AIR - GAP);
+    h.cut_bottom(AIR);
+    if let Some(app) = st.apps.iter().find(|a| a.name == "Claude") {
+        let b = h.cut_right(claude_width(ui, tr("Open Claude")));
+        to_claude(ui, b, tr("Open Claude"), Act::App(app.id.clone()));
+    }
+    ui.text(tr("Sessions"), h, 12.5, 600, c.dim);
     for s in &st.sessions {
-        let high = session_height(s);
+        let high = session_height(st, s);
         let mut r = a.cut_top(high);
         // The last one has no room for the gap below it.
-        r.h = high - 10.0;
+        r.h = high - GAP;
         ui.card(r);
-        let (what, col) = match s.phase {
-            Phase::Idle => (tr("Idle"), c.faint),
-            p => (
-                doing(p),
-                if p.waits() {
-                    c.warn
-                } else if p == Phase::Failed {
-                    c.bad
-                } else if p == Phase::Done {
-                    c.good
-                } else {
-                    c.accent
-                },
-            ),
-        };
-        let more = if let Some(w) = &s.ask {
+        let what = if s.phase == Phase::Idle { tr("Idle") } else { doing(s.phase) };
+        let col = phase_color(&c, s.phase);
+        let more = if let Some(w) = s.ask.as_ref().filter(|w| w.questions.is_empty()) {
             &w.tool
-        } else if s.text.is_empty() && !s.name.is_empty() {
+        } else if s.ask.is_some() || s.text.is_empty() && !s.name.is_empty() {
             &s.project
         } else {
             &s.text
         };
         let below = if more.is_empty() { what.to_string() } else { format!("{what} · {more}") };
         ui.spot(r, &format!("{}: {below}", s.title()), 18.0, Act::ClaudeGo(s.id.clone()));
-        ui.p.circle(r.x + 19.0, r.y + (SESSION - 10.0) / 2.0, 4.5, col);
-        let mut q = rect(r.x + 36.0, r.y + 7.0, r.w - 50.0, r.h - 14.0);
+        ui.p.circle(r.x + 19.0, r.y + ABOVE + 10.0, 4.5, col);
+        let top = r.h - s.ask.as_ref().map_or(0.0, |w| GAP + super::ask_height(st, w, INSIDE) + INSET - BELOW);
+        // Everything ends before the button, so that nothing runs into it.
+        let go = rect(r.right() - INSET - BUTTON, r.y + (top - BUTTON) / 2.0, BUTTON, BUTTON);
+        let mut q = rect(r.x + INSET + 20.0, r.y + ABOVE, go.x - INSET - r.x - INSET - 20.0, top - ABOVE - BELOW);
         let mut t = q.cut_top(20.0);
+        // Not only the row leads there: a sign that says so.
+        ui.p.fill(go, BUTTON / 2.0, CLAY.alpha(if c.dark { 0.24 } else { 0.18 }));
+        ui.p.icon(g::WINDOW, go, 11.0, c.text);
+        ui.spot(go, tr("Open in Claude"), BUTTON / 2.0, Act::ClaudeGo(s.id.clone()));
         let ago = super::home::ago(st, s.since);
+        let ago = if s.model.is_empty() { ago } else { format!("{} · {ago}", smooth_core::claude::model_name(&s.model)) };
         let w = ui.p.measure(&ago, 11.5, 400) + 4.0;
         ui.right(&ago, t.cut_right(w), 11.5, 400, c.faint);
         t.cut_right(8.0);
         ui.text(s.title(), t, 13.0, 600, c.text);
-        ui.text(&below, q.cut_top(18.0), 12.0, 400, if s.phase.waits() { c.text } else { c.dim });
-        if let Some((n, most)) = s.context {
+        let l = q.cut_top(18.0);
+        ui.text(&below, l, 12.0, 400, if s.phase.waits() { c.text } else { c.dim });
+        if let Some(v) = s.context {
             let mut l = q.cut_top(CONTEXT);
             l.cut_top(2.0);
-            let v = if most > 0 { n as f32 / most as f32 } else { 0.0 };
-            let said = if most > 0 { format!("{} · {}", percent(v), tokens(n)) } else { tokens(n) };
-            let w = ui.p.measure(tr("Context"), 11.5, 400) + 10.0;
-            ui.text(tr("Context"), l.cut_left(w), 11.5, 400, c.faint);
-            ui.right(&said, l.cut_right(78.0), 11.5, 400, if v > 0.8 { load_color(&c, v) } else { c.dim });
-            if most > 0 {
-                let b = rect(l.x, l.cy() - 2.0, l.w - 4.0, 5.0);
-                ui.p.fill(b, 2.5, load_track(&c, v));
-                ui.p.fill(rect(b.x, b.y, (b.w * v.min(1.0)).max(5.0), b.h), 2.5, load_color(&c, v));
-            }
+            context(ui, l, v);
         }
         if let Some(w) = &s.ask {
-            let h = super::ask_height(w) + 4.0;
-            super::ask(ui, rect(r.x + 14.0, r.bottom() - h, r.w - 28.0, h), w, Act::ClaudeGo(s.id.clone()));
+            let h = super::ask_height(st, w, INSIDE);
+            super::ask(ui, rect(r.x + INSET, r.bottom() - INSET - h, r.w - INSET * 2.0, h), w, Act::ClaudeGo(s.id.clone()));
         }
     }
 }
 fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     let (st, c, now) = (ui.st, ui.c, utc(ui.st));
     ui.card(r);
-    let mut q = r.inset(15.0, 13.0);
-    let mut h = q.cut_top(HEAD).inset(0.0, 1.0);
+    let mut q = r.inset(INSET, INSET);
+    let mut h = q.cut_top(HEAD);
     h.h = 22.0;
     // The program of that service lends its icon, if it is here.
     let app = st.apps.iter().find(|a| a.name.eq_ignore_ascii_case(&p.maker)).or_else(|| st.apps.iter().find(|a| a.name.starts_with(&p.maker)));
@@ -455,6 +589,7 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
             ui.p.fill(rect(x.clamp(bar.x + 1.0, bar.right() - 3.0), bar.y - 2.0, 2.0, 11.0), 1.0, c.text.alpha(0.55));
         }
     }
+    let mut q = rect(q.x, q.y - 4.0, q.w, q.h + 4.0);
     if let Some(t) = trouble(p, now) {
         ui.text(&t, q.cut_top(LINE), 12.0, 400, c.warn);
     }
@@ -630,7 +765,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         for p in &all {
             let h = plan_height(p, utc(st));
             let r = a.cut_top(h);
-            plan(ui, rect(r.x, r.y, r.w, h - 10.0), p);
+            plan(ui, rect(r.x, r.y, r.w, h - GAP), p);
         }
         sessions(ui, a);
         return;

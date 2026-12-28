@@ -163,6 +163,8 @@ pub struct Palette {
     pub life: f32,
     pub slope: f32,
     pub lift: f32,
+    /// How much what is behind it is blurred, in units of the interface. 0: as much as Windows does, which is a lot.
+    pub blur: f32,
     /// The light inside the edge, 0–1.
     pub gloss: f32,
     /// How dark its shadow is, 0–1.
@@ -202,13 +204,14 @@ impl Palette {
                 life: 1.55,
                 slope: 1.0,
                 lift: 0.0,
+                blur: 0.0,
                 gloss: 0.18,
                 shade: 1.0,
             };
         }
         if skin == Skin::Liquid {
             // Hardly any colour of its own. Bright things behind are darkened instead, or nothing could be read on it.
-            let ink = |more: f32| rgb(0x0c0f15).alpha(0.12 + (strength - 0.3) * 0.6 + more);
+            let ink = |more: f32| rgb(0x0c0f15).alpha(0.08 + (strength - 0.3) * 0.4 + more);
             return Self {
                 dark: true,
                 text: rgb(0xffffff),
@@ -228,9 +231,10 @@ impl Palette {
                 good: rgb(0x4ade80),
                 warn: rgb(0xff8a5c),
                 bad: rgb(0xff6577),
-                life: 1.7,
-                slope: 0.66,
-                lift: 0.025,
+                life: 1.2,
+                slope: 0.6,
+                lift: 0.02,
+                blur: 6.0,
                 gloss: 1.0,
                 shade: 0.8,
             };
@@ -263,6 +267,7 @@ impl Palette {
                 life: 1.55,
                 slope: 1.0,
                 lift: 0.0,
+                blur: 0.0,
                 gloss: 0.4,
                 shade: 1.0,
             }
@@ -299,6 +304,7 @@ impl Palette {
                 life: 1.35,
                 slope: 1.0,
                 lift: 0.0,
+                blur: 0.0,
                 gloss: 0.5,
                 shade: 0.6,
             }

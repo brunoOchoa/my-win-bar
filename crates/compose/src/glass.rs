@@ -33,6 +33,8 @@ pub fn span(d: Duration) -> TimeSpan {
 pub enum Backdrop {
     /// What is behind the window, blurred live by the compositor.
     Live,
+    /// What is behind the window, as clear as the colours want it; for those that want the system's blur, the same as `Live`.
+    Clear(CompositionVisualSurface),
     /// The wallpaper, blurred once. Placed at the origin of the overlay.
     Wallpaper(CompositionBrush),
     Solid,
@@ -165,9 +167,30 @@ pub(crate) struct Chrome {
     pub gloss: SpriteVisual,
     pub shadow: SpriteVisual,
     pub rim: ShapeVisual,
+    /// What makes the brush of `backdrop`, when that depends on where it is.
+    pub clear: RefCell<Option<Clear>>,
     /// How far the shadow reaches.
     pub reach: Cell<f32>,
     hidden: Cell<u32>,
+}
+/// Looks through at what is behind. The brush has to know where it is painted.
+#[derive(Clone)]
+pub(crate) struct Clear {
+    surface: CompositionVisualSurface,
+    sigma: f32,
+    pal: Palette,
+}
+impl Clear {
+    /// For something with its corner at `at`. The first one is the picture, for moving it.
+    pub fn brush(&self, c: &Compositor, at: (f32, f32)) -> Result<(CompositionSurfaceBrush, CompositionEffectBrush)> {
+        let b = c.CreateSurfaceBrushWithSurface(&self.surface)?;
+        b.SetStretch(CompositionStretch::None)?;
+        b.SetHorizontalAlignmentRatio(0.0)?;
+        b.SetVerticalAlignmentRatio(0.0)?;
+        b.SetOffset(Vector2 { X: -at.0, Y: -at.1 })?;
+        let e = through(c, &b.cast()?, &self.pal, self.sigma)?;
+        Ok((b, e))
+    }
 }
 /// Where the picture of a shadow goes for glass at `r`.
 pub(crate) fn cast(r: Rect, reach: f32) -> (Vector3, Vector2) {
@@ -279,7 +302,7 @@ impl Glass {
             gfx: gfx.clone(),
             root,
             props,
-            chrome: Rc::new(Chrome { backdrop, tint, gloss, shadow, rim, reach: Cell::new(0.0), hidden: Cell::new(0) }),
+            chrome: Rc::new(Chrome { backdrop, tint, gloss, shadow, rim, clear: RefCell::new(None), reach: Cell::new(0.0), hidden: Cell::new(0) }),
             goo: RefCell::new(None),
             content,
             above,
@@ -313,20 +336,33 @@ impl Glass {
     /// `radius` is that of its corners once it rests, in pixels.
     pub fn style(&self, s: &GlassStyle, radius: f32, p: &Palette) -> Result<()> {
         let c = &self.gfx.compositor;
+        // Over other glass, a sharp picture of the desktop would hide what is there.
+        let clear = match &s.backdrop {
+            Backdrop::Clear(surface) if p.blur > 0.0 && self.frost.borrow().is_none() => Some(Clear { surface: surface.clone(), sigma: p.blur * s.scale, pal: *p }),
+            _ => None,
+        };
+        self.chrome.clear.replace(clear.clone());
         match &s.backdrop {
-            Backdrop::Live => {
+            Backdrop::Clear(_) if clear.is_some() => {
+                if let Some(l) = &clear {
+                    let (picture, brush) = l.brush(c, (0.0, 0.0))?;
+                    picture.StartAnimation(h!("Offset"), &self.expr(h!("Vector2(g.w * g.ax - g.px, g.h * g.ay - g.py)"))?)?;
+                    self.chrome.backdrop.SetBrush(&brush)?;
+                }
+            }
+            Backdrop::Live | Backdrop::Clear(_) => {
                 if let Ok(behind) = c.CreateHostBackdropBrush() {
-                    self.chrome.backdrop.SetBrush(&through(c, &behind.cast()?, p)?)?;
+                    self.chrome.backdrop.SetBrush(&through(c, &behind.cast()?, p, 0.0)?)?;
                 } else {
                     self.chrome.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
                 }
             }
-            Backdrop::Wallpaper(b) if p.slope < 1.0 => self.chrome.backdrop.SetBrush(&through(c, b, p)?)?,
+            Backdrop::Wallpaper(b) if p.slope < 1.0 => self.chrome.backdrop.SetBrush(&through(c, b, p, 0.0)?)?,
             Backdrop::Wallpaper(b) => self.chrome.backdrop.SetBrush(b)?,
             Backdrop::Solid => self.chrome.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
         }
         if let Some(f) = &*self.frost.borrow() {
-            let live = matches!(s.backdrop, Backdrop::Live);
+            let live = matches!(s.backdrop, Backdrop::Live | Backdrop::Clear(_));
             if live {
                 let src = CompositionEffectSourceParameter::Create(h!("below"))?;
                 let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.scale * 20.0))?.CreateBrush()?;
@@ -568,10 +604,14 @@ impl Glass {
 }
 
 /// What is behind the glass, in the colours it has through it.
-fn through(c: &Compositor, behind: &CompositionBrush, p: &Palette) -> Result<CompositionEffectBrush> {
+fn through(c: &Compositor, behind: &CompositionBrush, p: &Palette, sigma: f32) -> Result<CompositionEffectBrush> {
     let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
     // Raw blur washes colours out; put some life back.
-    let mut fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, p.life);
+    let mut src = src.cast::<IGraphicsEffectSource>()?;
+    if sigma > 0.0 {
+        src = Effect::blur(src, sigma).cast()?;
+    }
+    let mut fx = Effect::saturation(src, p.life);
     if p.slope < 1.0 {
         fx = Effect::level(fx.cast()?, p.slope, p.lift);
     }

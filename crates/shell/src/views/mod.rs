@@ -151,6 +151,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
+        What::Widget(I::Ai) => (format!("ai{:?}", st.told.as_ref().map(|n| &n.session)), String::new()),
         w => (format!("{w:?}"), String::new()),
     };
     Key { shell, content }
@@ -160,6 +161,7 @@ pub fn key(st: &State, w: &What) -> Key {
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Island(i) => bar::size(st, sh, ctx, *i),
+        What::Widget(smooth_core::config::Island::Ai) if st.told.is_some() => widgets::told_size(st, sh),
         What::Home => home::size(st, ctx),
         What::Start => start::size(st, ctx),
         What::Code => bar::CODE_SIZE,
@@ -241,24 +243,132 @@ fn asks(st: &State, id: u32) -> Option<&smooth_core::claude::Ask> {
     st.stack.sessions.get(&id)?.ask.as_ref()
 }
 pub fn card_height(st: &State, id: u32) -> f32 {
-    smooth_core::stack::CARD.1 + asks(st, id).map_or(0.0, ask_height)
+    let (w, h) = smooth_core::stack::CARD;
+    h + asks(st, id).map_or(0.0, |a| ask_height(st, a, w - INSET * 2.0) + INSET - ASK_UP)
 }
+/// The measures of everything about sessions: between two things, around what is in a card, a button, and the corner of a field.
+pub const GAP: f32 = 8.0;
+pub const INSET: f32 = 14.0;
+pub const BUTTON: f32 = 26.0;
+pub const FIELD: f32 = 12.0;
+/// How far the question of a card moves up into the air below its head.
+const ASK_UP: f32 = 6.0;
 const ASK_LINE: f32 = 16.5;
-pub fn ask_height(a: &smooth_core::claude::Ask) -> f32 {
-    a.lines() as f32 * ASK_LINE + 12.0 + 8.0 + 30.0 + 10.0
+/// About how many lines a text of that size takes. Rather one too many than one too few.
+fn lines(text: &str, size: f32, width: f32) -> usize {
+    let em = |c: char| match c {
+        'i' | 'l' | 'j' | 'I' | '.' | ',' | ':' | ';' | '!' | '|' | '\'' | ' ' => 0.28,
+        'f' | 'r' | 't' | '(' | ')' | '-' | '/' | '"' => 0.4,
+        'm' | 'w' | 'M' | 'W' | '@' | '%' => 0.92,
+        c if c.is_uppercase() => 0.7,
+        c if c as u32 >= 0x1100 => 1.05,
+        _ => 0.57,
+    };
+    let long = |s: &str| s.chars().map(em).sum::<f32>() * size;
+    text.lines()
+        .map(|l| {
+            let (mut n, mut x) = (1, 0.0);
+            for word in l.split_inclusive(' ') {
+                let w = long(word);
+                if x > 0.0 && x + long(word.trim_end()) > width {
+                    (n, x) = (n + 1, 0.0);
+                }
+                // A word longer than a line, or a language without spaces.
+                n += (w / width) as usize;
+                x += w % width;
+            }
+            n
+        })
+        .sum()
+}
+/// The question that is up, what is chosen of it, and its number.
+fn question<'a>(st: &'a State, a: &'a smooth_core::claude::Ask) -> Option<(&'a smooth_core::claude::Question, &'a [usize], usize)> {
+    let picks = st.picks.as_ref().filter(|p| p.key == a.key);
+    let at = picks.map_or(0, |p| p.at);
+    Some((a.questions.get(at)?, picks.and_then(|p| p.chosen.get(at)).map_or(&[], |c| c.as_slice()), at))
+}
+const OPTION: f32 = 36.0;
+const QUESTION_LINE: f32 = 17.5;
+/// Its text, a line about it, and the buttons below.
+fn question_parts(q: &smooth_core::claude::Question, all: usize, at: usize, width: f32) -> (f32, f32, f32) {
+    let lines = lines(&q.text, 13.0, width).clamp(1, 6);
+    (lines as f32 * QUESTION_LINE, if all > 1 || q.many { 18.0 } else { 0.0 }, if q.many || at > 0 { GAP + BUTTON } else { 0.0 })
+}
+/// A question with its options. One click is an answer, unless more than one may be chosen.
+fn choose(ui: &mut Ui, mut r: smooth_core::Rect, a: &smooth_core::claude::Ask) {
+    use crate::ui::{g, Kind};
+    use smooth_core::i18n::tr;
+    let (st, c) = (ui.st, ui.c);
+    let Some((q, chosen, at)) = question(st, a) else { return };
+    let (text, about, foot) = question_parts(q, a.questions.len(), at, r.w);
+    if about > 0.0 {
+        let count = if a.questions.len() > 1 { format!("{} / {}", at + 1, a.questions.len()) } else { String::new() };
+        let hint = if q.many { tr("Choose one or more") } else { "" };
+        let said = [count.as_str(), hint].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+        ui.text(&said, r.cut_top(about), 11.5, 400, c.faint);
+    }
+    ui.para(&q.text, r.cut_top(text), 13.0, c.text);
+    for (i, (label, about)) in q.options.iter().enumerate() {
+        r.cut_top(GAP);
+        let mut o = r.cut_top(OPTION);
+        let on = chosen.contains(&i);
+        ui.p.fill(o, FIELD, if on { c.accent.alpha(0.3) } else { c.track });
+        ui.edge(o, FIELD);
+        let said = if about.is_empty() { label.clone() } else { format!("{label}: {about}") };
+        ui.spot(o, &said, FIELD, Act::ClaudePick(a.key.clone(), i));
+        o = o.inset(FIELD, 0.0);
+        if q.many || on {
+            let mark = o.cut_right(18.0).center(18.0, 18.0);
+            o.cut_right(GAP);
+            ui.p.fill(mark, 6.0, if on { c.accent } else { c.well });
+            if on {
+                ui.p.icon(g::CHECK, mark, 11.0, c.on_accent);
+            }
+        }
+        if about.is_empty() {
+            ui.text(label, o, 12.5, 600, c.text);
+        } else {
+            ui.text(label, smooth_core::rect(o.x, o.y + 3.0, o.w, 16.0), 12.5, 600, c.text);
+            ui.text(about, smooth_core::rect(o.x, o.y + 18.0, o.w, 14.0), 11.0, 400, c.dim);
+        }
+    }
+    if foot > 0.0 {
+        r.cut_top(GAP);
+        let row = r.cut_top(BUTTON);
+        let b = row.columns(2, GAP);
+        if at > 0 {
+            ui.button(b[0], None, tr("Back"), Kind::Normal, Act::ClaudeStep(a.key.clone(), false));
+        }
+        if q.many {
+            let last = at + 1 == a.questions.len();
+            let kind = if chosen.is_empty() { Kind::Normal } else { Kind::Primary };
+            ui.button(if at > 0 { b[1] } else { row }, None, if last { tr("Send") } else { tr("Next") }, kind, Act::ClaudeStep(a.key.clone(), true));
+        }
+    }
+}
+/// Without any air around it: that is for whoever shows it.
+pub fn ask_height(st: &State, a: &smooth_core::claude::Ask, width: f32) -> f32 {
+    if let Some((q, _, at)) = question(st, a) {
+        let (text, about, foot) = question_parts(q, a.questions.len(), at, width);
+        return text + about + q.options.len() as f32 * (GAP + OPTION) + foot;
+    }
+    a.lines() as f32 * ASK_LINE + 12.0 + GAP + BUTTON
 }
 /// What a session wants to do, and yes or no. Where not all of it can be seen there is no yes: `open` shows it.
 pub fn ask(ui: &mut Ui, mut r: smooth_core::Rect, a: &smooth_core::claude::Ask, open: Act) {
     use crate::ui::Kind;
     use smooth_core::i18n::tr;
-    r.cut_bottom(10.0);
-    let row = r.cut_bottom(30.0);
-    r.cut_bottom(8.0);
-    ui.p.fill(r, 10.0, ui.c.well);
-    let q = r.inset(10.0, 6.0);
+    if !a.questions.is_empty() {
+        return choose(ui, r, a);
+    }
+    let row = r.cut_bottom(BUTTON);
+    r.cut_bottom(GAP);
+    ui.p.fill(r, FIELD, ui.c.well);
+    ui.edge(r, FIELD);
+    let q = r.inset(FIELD, 6.0);
     let all = ui.p.height(&a.what, 12.0, 400, q.w) <= q.h + 1.0;
     ui.para(&a.what, q, 12.0, ui.c.text);
-    let b = row.columns(2, 8.0);
+    let b = row.columns(2, GAP);
     ui.button(b[0], None, tr("Deny"), Kind::Normal, Act::ClaudeAnswer(a.key.clone(), false));
     if all {
         ui.button(b[1], None, tr("Allow"), Kind::Primary, Act::ClaudeAnswer(a.key.clone(), true));
@@ -285,13 +395,19 @@ fn note(ui: &mut Ui, id: u32, front: bool) {
     let close = r.cut_right(28.0).center(28.0, 28.0);
     r.cut_right(6.0);
     let wants = asks(st, id);
-    let body = wants.map_or_else(|| n.body.replace('\n', " · "), |w| format!("{} · {}", bar::doing(smooth_core::agents::Phase::Approval), w.tool));
+    let body = wants.map_or_else(
+        || n.body.replace('\n', " · "),
+        |w| match w.questions.len() {
+            0 => format!("{} · {}", bar::doing(smooth_core::agents::Phase::Approval), w.tool),
+            _ => bar::doing(smooth_core::agents::Phase::Question).to_string(),
+        },
+    );
     ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
     ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
     ui.icon_button(close, g::CLOSE, tr("Dismiss"), Act::CardDismiss(id));
     if let Some(w) = wants {
-        let top = smooth_core::stack::CARD.1;
-        ask(ui, rect(a.x + 14.0, a.y + top - 2.0, a.w - 28.0, a.h - top + 2.0), w, Act::CardOpen(id));
+        let top = smooth_core::stack::CARD.1 - ASK_UP;
+        ask(ui, rect(a.x + INSET, a.y + top, a.w - INSET * 2.0, a.h - top - INSET), w, Act::CardOpen(id));
     }
 }
 
@@ -312,6 +428,13 @@ pub fn body(ui: &mut Ui, w: &What) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_text_takes_as_many_lines_as_it_needs() {
+        assert_eq!(lines("Which blue?", 13.0, 300.0), 1);
+        assert_eq!(lines("Which blue should the railing have, now that the pier is being painted?", 13.0, 308.0), 2);
+        assert_eq!(lines("one\ntwo", 13.0, 300.0), 2);
+        assert_eq!(lines(&"x".repeat(100), 10.0, 200.0), 3);
+    }
     #[test]
     fn only_the_list_changes_under_the_same_chrome() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };

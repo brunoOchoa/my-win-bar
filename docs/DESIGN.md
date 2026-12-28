@@ -47,6 +47,11 @@ changes, because none of them has a size of its own.
 Three backdrops: *live* (blurred windows behind, from the host backdrop brush), *wallpaper* (a blurred picture painted once, the
 cheapest that still looks like glass) and *solid* (also used when Windows is told to show no transparency).
 
+Liquid uses a fourth, *clear*. The host backdrop is blurred so much that nothing can be made out, and that cannot be changed. So `Behind` puts live
+thumbnails of the desktop and of the windows under the glass where those are, and the glass looks at them through a small blur of its own. This needs a
+compositor that is DirectComposition at the same time (`gfx::both`, not documented); without it, *clear* falls back to *live*. The list of windows is
+looked at again on window events, never per frame; the pictures move by themselves.
+
 The live backdrop shows what is behind the *window*, never the glass below in the same window. So a menu, which opens over panels, has a second
 blur between backdrop and tint that takes care of those (`Glass::over`).
 

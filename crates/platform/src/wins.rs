@@ -285,6 +285,51 @@ pub fn landing(h: isize, x: i32, y: i32) -> Option<Landing> {
         Some(Landing { monitor: id_of(to), seen: if maximized { from(new.rcWork) } else { seen }, place, maximized })
     }
 }
+/// The windows below `h` that can be seen in a part of the screen, the lowest first: where each is, and how opaque. Not ours.
+pub fn below(h: isize, part: Rect) -> Vec<(isize, Rect, f32)> {
+    let mut all = vec![];
+    unsafe {
+        let mut next = GetWindow(hwnd(h), GW_HWNDNEXT);
+        // If the order changes meanwhile, one could go round in circles.
+        for _ in 0..5000 {
+            let Ok(w) = next else { break };
+            next = GetWindow(w, GW_HWNDNEXT);
+            if !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() {
+                continue;
+            }
+            let mut q = RECT::default();
+            if DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut q as *mut _ as _, size_of::<RECT>() as u32).is_err() {
+                continue;
+            }
+            let r = from(q);
+            if r.w < 1.0 || r.h < 1.0 || r.x >= part.right() || r.right() <= part.x || r.y >= part.bottom() || r.bottom() <= part.y {
+                continue;
+            }
+            let (mut cloaked, mut process) = (0u32, 0u32);
+            let _ = DwmGetWindowAttribute(w, DWMWA_CLOAKED, &mut cloaked as *mut _ as _, 4);
+            GetWindowThreadProcessId(w, Some(&mut process));
+            if cloaked != 0 || process == GetCurrentProcessId() {
+                continue;
+            }
+            let (mut alpha, mut how) = (255u8, LAYERED_WINDOW_ATTRIBUTES_FLAGS::default());
+            let layered = GetWindowLongW(w, GWL_EXSTYLE) as u32 & WS_EX_LAYERED.0 != 0;
+            if layered && GetLayeredWindowAttributes(w, None, Some(&mut alpha), Some(&mut how)).is_ok() {
+                // A picture of it would show the colour that is meant to be a hole.
+                if how.contains(LWA_COLORKEY) {
+                    continue;
+                }
+                if !how.contains(LWA_ALPHA) {
+                    alpha = 255;
+                }
+            }
+            if alpha > 0 {
+                all.push((id(w), r, alpha as f32 / 255.0));
+            }
+        }
+    }
+    all.reverse();
+    all
+}
 /// Move it there. `false` when Windows does not allow it, because the program
 /// runs as administrator. A program that hangs moves when it is back.
 pub fn move_to(h: isize, l: &Landing) -> bool {

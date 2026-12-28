@@ -353,8 +353,18 @@ pub fn claude_told() {
         let _ = std::fs::remove_file(file);
         return;
     };
-    if let Some(yes) = question.and_then(|q| q.wait(pid, Duration::from_secs(most))) {
-        println!("{}", claude::answer(yes));
+    let said = question.and_then(|q| q.wait(pid, Duration::from_secs(most)));
+    let Some(ask) = &n.ask else { return };
+    let picked = crate::jobs::claude_picked(&ask.key);
+    let answers = std::fs::read_to_string(&picked).ok().and_then(|t| serde_json::from_str(&t).ok());
+    let _ = std::fs::remove_file(picked);
+    let out = match said {
+        // A yes alone does not answer a question.
+        Some(true) if !ask.questions.is_empty() => answers.and_then(|a| claude::answered(&json, &a)),
+        said => said.map(claude::answer),
+    };
+    if let Some(out) = out {
+        println!("{out}");
     }
 }
 /// Hooks from before there were as many as now get the new ones: they were asked for once.

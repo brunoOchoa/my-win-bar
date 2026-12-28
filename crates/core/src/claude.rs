@@ -13,6 +13,8 @@ pub struct News {
     pub project: String,
     /// The question, or how the last answer begins.
     pub text: String,
+    /// More of it, in several lines, for where there is room.
+    pub full: String,
     /// What the user called it, if anything.
     pub name: String,
     /// The programs it runs in, the nearest first. One of them has the window.
@@ -36,6 +38,84 @@ pub struct Ask {
     pub what: String,
     /// For how many seconds it waits for an answer from us.
     pub most: u64,
+    /// When it wants an answer rather than a yes.
+    pub questions: Vec<Question>,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Question {
+    pub text: String,
+    /// What can be chosen, and what that means.
+    pub options: Vec<(String, String)>,
+    /// More than one may be chosen.
+    pub many: bool,
+}
+/// The questions of a tool, unless one of them is not as it should be: then none can be answered from here.
+fn questions(input: &Value) -> Option<Vec<Question>> {
+    let read = |q: &Value| {
+        let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let options: Vec<_> = q.get("options")?.as_array()?.iter().map(|o| (s(o, "label"), s(o, "description"))).collect();
+        let good = !s(q, "question").is_empty() && !options.is_empty() && options.iter().all(|o| !o.0.is_empty());
+        good.then(|| Question { text: s(q, "question"), options, many: q.get("multiSelect").and_then(Value::as_bool) == Some(true) })
+    };
+    input.get("questions")?.as_array().filter(|q| !q.is_empty())?.iter().map(read).collect()
+}
+/// What has been chosen so far. One question is shown after the other.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Picks {
+    pub key: String,
+    pub at: usize,
+    pub chosen: Vec<Vec<usize>>,
+}
+impl Picks {
+    pub fn new(a: &Ask) -> Picks {
+        Picks { key: a.key.clone(), at: 0, chosen: vec![vec![]; a.questions.len()] }
+    }
+    /// Whether that was the last thing to know.
+    pub fn choose(&mut self, a: &Ask, option: usize) -> bool {
+        let (Some(q), Some(mine)) = (a.questions.get(self.at), self.chosen.get_mut(self.at)) else { return false };
+        if option >= q.options.len() {
+            return false;
+        }
+        if !q.many {
+            *mine = vec![option];
+            return self.go_on();
+        }
+        match mine.iter().position(|o| *o == option) {
+            Some(i) => drop(mine.remove(i)),
+            None => mine.push(option),
+        }
+        mine.sort();
+        false
+    }
+    /// On to the next question, if this one has an answer. `true`: there is none left.
+    pub fn go_on(&mut self) -> bool {
+        if self.chosen.get(self.at).is_none_or(|c| c.is_empty()) {
+            return false;
+        }
+        if self.at + 1 == self.chosen.len() {
+            return self.chosen.iter().all(|c| !c.is_empty());
+        }
+        self.at += 1;
+        false
+    }
+    pub fn back(&mut self) {
+        self.at = self.at.saturating_sub(1);
+    }
+    /// Question and answer, the way Claude Code wants them.
+    pub fn answers(&self, a: &Ask) -> Value {
+        let said = |(q, c): (&Question, &Vec<usize>)| {
+            let labels: Vec<_> = c.iter().filter_map(|i| q.options.get(*i)).map(|o| o.0.as_str()).collect();
+            (q.text.clone(), Value::from(labels.join(", ")))
+        };
+        Value::Object(a.questions.iter().zip(&self.chosen).map(said).collect())
+    }
+}
+/// The answers in the words of Claude Code. `told` is what the hook was given.
+pub fn answered(told: &str, answers: &Value) -> Option<String> {
+    let mut v: Value = serde_json::from_str(told).ok()?;
+    let mut input = v.get_mut("tool_input")?.take();
+    input.as_object_mut()?.insert("answers".into(), answers.as_object()?.clone().into());
+    Some(json!({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow", "updatedInput": input}}}).to_string())
 }
 impl Ask {
     /// How many lines to make room for, where about 42 letters fit in one.
@@ -106,7 +186,9 @@ pub fn room(model: &str, window: u64, n: u64, settings: &Value) -> u64 {
 /// an end without. The hook that asked does not learn of it.
 pub fn settled(tail: &str, ask: &Ask, at: i64) -> bool {
     let lines = || tail.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok());
-    let is = |v: &Value| v.get("name").and_then(Value::as_str) == Some(&ask.tool) && v.get("input").is_some_and(|i| deed(i) == ask.what);
+    // Questions may be written down with less around them than the hook was told.
+    let same = |i: &Value| if ask.questions.is_empty() { deed(i) == ask.what } else { questions(i).is_some_and(|q| q == ask.questions) };
+    let is = |v: &Value| v.get("name").and_then(Value::as_str) == Some(&ask.tool) && v.get("input").is_some_and(same);
     let parts = |v: &Value| v.pointer("/message/content").and_then(Value::as_array).cloned().unwrap_or_default();
     let ids: Vec<Value> = lines().flat_map(|v| parts(&v)).filter(is).filter_map(|b| b.get("id").cloned()).collect();
     lines()
@@ -116,6 +198,23 @@ pub fn settled(tail: &str, ask: &Ask, at: i64) -> bool {
 /// The model's name the way conversations have it.
 pub fn model(name: &str) -> &str {
     name.split('[').next().unwrap_or(name)
+}
+/// What people call a model: "Opus 5.6" for `claude-opus-5-6`.
+pub fn model_name(id: &str) -> String {
+    let (mut words, mut version) = (vec![], vec![]);
+    for part in model(id).trim_start_matches("claude-").split('-').filter(|p| !p.is_empty()) {
+        if part.chars().all(|c| c.is_ascii_digit()) {
+            // The longer ones are dates.
+            if part.len() <= 2 {
+                version.push(part);
+            }
+        } else {
+            let mut c = part.chars();
+            words.push(c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default());
+        }
+    }
+    words.push(version.join("."));
+    words.join(" ").trim().to_string()
 }
 /// The model and the tokens of the last answer, from the end of a conversation.
 pub fn context(tail: &str) -> Option<(String, u64)> {
@@ -148,6 +247,8 @@ pub struct Session {
     pub ask: Option<Ask>,
     /// The tokens it has in mind and how many there can be; 0 if nobody has said.
     pub context: Option<(u64, u64)>,
+    /// The model of its last answer.
+    pub model: String,
 }
 /// The last folder of a path.
 fn folder(path: &str) -> String {
@@ -181,6 +282,7 @@ impl Session {
             since,
             ask: None,
             context: None,
+            model: String::new(),
         })
     }
     /// What it said last, `at` that time, knows more than its own notes. `written`: when the conversation last went on.
@@ -253,10 +355,16 @@ pub fn read(json: &str) -> Option<News> {
     let (phase, text) = match s("/hook_event_name") {
         ASKS => match s("/tool_name") {
             // These want more than a yes, and tell about themselves.
-            "" | "AskUserQuestion" | "ExitPlanMode" => return None,
+            "" | "ExitPlanMode" => return None,
+            tool @ "AskUserQuestion" => {
+                let input = v.get("tool_input")?;
+                let most = if s("/agent_id").is_empty() { PATIENCE - 10 } else { SHORT };
+                ask = Some(Ask { key: String::new(), tool: tool.into(), what: String::new(), most, questions: questions(input)? });
+                (Phase::Question, s("/tool_input/questions/0/question"))
+            }
             tool => {
                 let what = v.get("tool_input").map_or(String::new(), deed);
-                ask = Some(Ask { key: String::new(), tool: tool.into(), what, most: if s("/agent_id").is_empty() { PATIENCE - 10 } else { SHORT } });
+                ask = Some(Ask { key: String::new(), tool: tool.into(), what, most: if s("/agent_id").is_empty() { PATIENCE - 10 } else { SHORT }, questions: vec![] });
                 (Phase::Approval, ask.as_ref().map_or("", |a| a.what.as_str()))
             }
         },
@@ -281,12 +389,18 @@ pub fn read(json: &str) -> Option<News> {
         "StopFailure" => (Phase::Failed, s("/last_assistant_message")),
         _ => return None,
     };
+    let options = || {
+        let all = v.pointer("/tool_input/questions/0/options").and_then(Value::as_array).into_iter().flatten();
+        all.filter_map(|o| o.get("label")?.as_str()).map(|l| format!("\n• {l}")).collect::<String>()
+    };
+    let full = if s("/tool_name") == "AskUserQuestion" { several(text) + &options() } else { several(text) };
     let session = s("/session_id").to_string();
     (!session.is_empty()).then(|| News {
         session,
         phase,
         project: folder(s("/cwd")),
         text: line(text),
+        full,
         name: String::new(),
         pids: vec![],
         host: String::new(),
@@ -295,6 +409,22 @@ pub fn read(json: &str) -> Option<News> {
         model: model(s("/model")).into(),
         window: v.pointer("/context_window/context_window_size").and_then(Value::as_u64).unwrap_or(0),
     })
+}
+/// The beginning of a text, line by line, without the marks of Markdown.
+fn several(text: &str) -> String {
+    let clean = |l: &str| {
+        let t = l.trim();
+        let point = t.starts_with("- ") || t.starts_with("* ");
+        let t = t.trim_start_matches(['#', '>', '-', '*', ' ']).replace(['`', '*'], "");
+        format!("{}{}", if point { "• " } else { "" }, t.split_whitespace().collect::<Vec<_>>().join(" "))
+    };
+    // Lines that only draw something, like rules and the frames of tables, say nothing.
+    let all = text.lines().map(clean).filter(|l| l.chars().any(char::is_alphanumeric)).take(12).collect::<Vec<_>>().join("\n");
+    if all.chars().count() > 600 {
+        all.chars().take(599).collect::<String>() + "…"
+    } else {
+        all
+    }
 }
 /// The first line that says something, without the marks of Markdown.
 fn line(text: &str) -> String {
@@ -316,8 +446,11 @@ impl News {
             Phase::Failed => "failed",
             Phase::Working | Phase::Idle => "working",
         };
-        json!({"session": self.session, "phase": phase, "project": self.project, "text": self.text, "name": self.name, "pids": self.pids, "host": self.host, "transcript": self.transcript, "model": self.model, "window": self.window,
-            "ask": self.ask.as_ref().map(|a| json!({"key": a.key, "tool": a.tool, "what": a.what, "most": a.most}))}).to_string()
+        json!({"session": self.session, "phase": phase, "project": self.project, "text": self.text, "full": self.full, "name": self.name, "pids": self.pids, "host": self.host, "transcript": self.transcript, "model": self.model, "window": self.window,
+            "ask": self.ask.as_ref().map(|a| {
+                let q: Vec<_> = a.questions.iter().map(|q| json!({"question": q.text, "multiSelect": q.many, "options": q.options.iter().map(|o| json!({"label": o.0, "description": o.1})).collect::<Vec<_>>()})).collect();
+                json!({"key": a.key, "tool": a.tool, "what": a.what, "most": a.most, "questions": q})
+            })}).to_string()
     }
     pub fn from_json(json: &str) -> Option<News> {
         let v: Value = serde_json::from_str(json).ok()?;
@@ -332,10 +465,23 @@ impl News {
         let pids = v.get("pids").and_then(Value::as_array).into_iter().flatten().filter_map(|p| p.as_u64().map(|p| p as u32)).collect();
         let ask = v.get("ask").and_then(|a| {
             let s = |k: &str| a.get(k)?.as_str().map(String::from);
-            Some(Ask { key: s("key")?, tool: s("tool")?, what: s("what")?, most: a.get("most")?.as_u64()? })
+            Some(Ask { key: s("key")?, tool: s("tool")?, what: s("what")?, most: a.get("most")?.as_u64()?, questions: questions(a).unwrap_or_default() })
         });
         let window = v.get("window").and_then(Value::as_u64).unwrap_or(0);
-        Some(News { ask, window, model: s("model")?, session: s("session")?, phase, project: s("project")?, text: s("text")?, name: s("name")?, pids, host: s("host")?, transcript: s("transcript")? })
+        Some(News {
+            ask,
+            window,
+            model: s("model")?,
+            session: s("session")?,
+            phase,
+            project: s("project")?,
+            text: s("text")?,
+            full: s("full").unwrap_or_default(),
+            name: s("name")?,
+            pids,
+            host: s("host")?,
+            transcript: s("transcript")?,
+        })
     }
 }
 
@@ -448,7 +594,7 @@ mod tests {
         assert_eq!(what("Write", json!({"file_path": "a.rs", "content": "1\n2"})), "a.rs\n+2");
         assert_eq!(what("WebFetch", json!({"url": "https://a", "prompt": "b"})), r#"{"url":"https://a","prompt":"b"}"#);
         assert!(ask("AskUserQuestion", json!({})).is_none());
-        let lines = |what: String| Ask { key: "".into(), tool: "".into(), what, most: 1 }.lines();
+        let lines = |what: String| Ask { key: "".into(), tool: "".into(), what, most: 1, questions: vec![] }.lines();
         assert_eq!((lines("".into()), lines("a\nb".into()), lines("a".repeat(43)), lines("a".repeat(999))), (1, 2, 2, 4));
     }
     #[test]
@@ -465,7 +611,7 @@ mod tests {
     #[test]
     fn an_answer_given_elsewhere_shows() {
         let input = json!({"command": "ls"});
-        let ask = Ask { key: "".into(), tool: "Bash".into(), what: "ls".into(), most: 1 };
+        let ask = Ask { key: "".into(), tool: "Bash".into(), what: "ls".into(), most: 1, questions: vec![] };
         let begun = |t: &str, name: &str| json!({"type": "call-started", "timestamp": t, "name": name, "input": input}).to_string();
         let used = json!({"type": "assistant", "timestamp": "1970-01-01T00:01:39Z", "message": {"content": [{"type": "tool_use", "id": "x", "name": "Bash", "input": input}]}}).to_string();
         let result = |id: &str| json!({"type": "user", "timestamp": "1970-01-01T00:02:00.500Z", "message": {"content": [{"type": "tool_result", "tool_use_id": id}]}}).to_string();
@@ -530,6 +676,7 @@ mod tests {
             phase: p,
             project: "".into(),
             text: "why".into(),
+            full: String::new(),
             name: "".into(),
             pids: vec![],
             host: "".into(),
@@ -539,13 +686,38 @@ mod tests {
             window: 0,
         };
         let after = |was, p, at, written| {
-            let mut s = Session { id: "a".into(), name: "".into(), project: "".into(), host: "".into(), pid: 1, pids: vec![], phase: was, text: "".into(), since: 100, ask: None, context: None };
+            let mut s = Session {
+                model: String::new(),
+                id: "a".into(),
+                name: "".into(),
+                project: "".into(),
+                host: "".into(),
+                pid: 1,
+                pids: vec![],
+                phase: was,
+                text: "".into(),
+                since: 100,
+                ask: None,
+                context: None,
+            };
             s.told(&news(p), at, written);
             (s.phase, s.text)
         };
-        let ask = Some(Ask { key: "k".into(), tool: "Bash".into(), what: "ls".into(), most: 1 });
-        let mut s =
-            Session { id: "a".into(), name: "".into(), project: "".into(), host: "".into(), pid: 1, pids: vec![], phase: Phase::Working, text: "".into(), since: 100, ask: None, context: None };
+        let ask = Some(Ask { key: "k".into(), tool: "Bash".into(), what: "ls".into(), most: 1, questions: vec![] });
+        let mut s = Session {
+            model: String::new(),
+            id: "a".into(),
+            name: "".into(),
+            project: "".into(),
+            host: "".into(),
+            pid: 1,
+            pids: vec![],
+            phase: Phase::Working,
+            text: "".into(),
+            since: 100,
+            ask: None,
+            context: None,
+        };
         s.told(&News { ask: ask.clone(), ..news(Phase::Approval) }, 120, 130);
         assert_eq!((s.phase, s.ask), (Phase::Approval, ask), "other tools may go on meanwhile");
         let (why, no) = ("why".to_string(), String::new());
@@ -559,7 +731,20 @@ mod tests {
     }
     #[test]
     fn who_waits_comes_first() {
-        let s = |id: &str, phase, since| Session { id: id.into(), name: "".into(), project: "".into(), host: "".into(), pid: 1, pids: vec![], phase, text: "".into(), since, ask: None, context: None };
+        let s = |id: &str, phase, since| Session {
+            model: String::new(),
+            id: id.into(),
+            name: "".into(),
+            project: "".into(),
+            host: "".into(),
+            pid: 1,
+            pids: vec![],
+            phase,
+            text: "".into(),
+            since,
+            ask: None,
+            context: None,
+        };
         let mut all = [s("a", Phase::Idle, 9), s("b", Phase::Working, 1), s("c", Phase::Working, 2), s("d", Phase::Question, 0)];
         order(&mut all);
         assert_eq!(all.map(|s| s.id).concat(), "dcba");
@@ -568,5 +753,52 @@ mod tests {
     fn only_real_names_make_a_link() {
         assert_eq!(link("local_4a-b").as_deref(), Some("claude://code/continue?session=local_4a-b"));
         assert!(link("").is_none() && link("local_a&x=1").is_none() && link("cloud").is_none());
+    }
+
+    #[test]
+    fn models_have_a_name() {
+        for (id, name) in [("claude-opus-5-6", "Opus 5.6"), ("claude-sonnet-4-5-20250929", "Sonnet 4.5"), ("claude-3-5-haiku-20241022", "Haiku 3.5"), ("claude-opus-5-6[1m]", "Opus 5.6"), ("", "")] {
+            assert_eq!(model_name(id), name);
+        }
+    }
+    #[test]
+    fn a_question_comes_with_its_options() {
+        let input = json!({"questions": [{"question": "Which **blue**?", "options": [{"label": "Harbour"}, {"label": "Sky"}]}]});
+        let v = json!({"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion", "tool_input": input, "session_id": "s", "cwd": "/a"});
+        assert_eq!(read(&v.to_string()).unwrap().full, "Which blue?\n• Harbour\n• Sky");
+        let v = json!({"hook_event_name": "Stop", "last_assistant_message": "# Done\n\n---\n- one\n- `two`", "session_id": "s", "cwd": "/a"});
+        assert_eq!(read(&v.to_string()).unwrap().full, "Done\n• one\n• two");
+    }
+
+    #[test]
+    fn questions_are_answered_one_after_the_other() {
+        let input = json!({"questions": [
+            {"question": "Which blue?", "header": "Blue", "options": [{"label": "Harbour", "description": "Dark"}, {"label": "Sky"}]},
+            {"question": "Where?", "options": [{"label": "Railing"}, {"label": "Door"}, {"label": "Roof"}], "multiSelect": true}]});
+        let told = json!({"hook_event_name": "PermissionRequest", "tool_name": "AskUserQuestion", "tool_input": input, "session_id": "s", "cwd": "/a"}).to_string();
+        let n = read(&told).unwrap();
+        assert_eq!((n.phase, n.text.as_str()), (Phase::Question, "Which blue?"));
+        assert_eq!(News::from_json(&n.to_json()), Some(n.clone()));
+        let a = n.ask.unwrap();
+        let mut p = Picks::new(&a);
+        assert!(!p.go_on() && p.at == 0);
+        assert!(!p.choose(&a, 9) && !p.choose(&a, 1) && p.at == 1);
+        assert!(!p.go_on());
+        p.back();
+        assert!(!p.choose(&a, 0) && p.at == 1);
+        for o in [2, 0, 1, 1] {
+            assert!(!p.choose(&a, o));
+        }
+        assert!(p.go_on());
+        let out: Value = serde_json::from_str(&answered(&told, &p.answers(&a)).unwrap()).unwrap();
+        let sent = &out["hookSpecificOutput"]["decision"]["updatedInput"];
+        assert_eq!(sent["answers"], json!({"Which blue?": "Harbour", "Where?": "Railing, Roof"}));
+        assert_eq!(sent["questions"], input["questions"]);
+        // Answered elsewhere: the conversation has it with fewer words.
+        let line = |v: Value| v.to_string() + "\n";
+        let asked = line(json!({"type": "assistant", "timestamp": "2026-01-01T00:00:00Z", "message": {"content": [{"type": "tool_use", "id": "t", "name": "AskUserQuestion", "input": input}]}}));
+        let done = line(json!({"type": "user", "timestamp": "2026-01-01T00:01:00Z", "message": {"content": [{"type": "tool_result", "tool_use_id": "t"}]}}));
+        let at = crate::usage::moment(&json!("2026-01-01T00:00:00Z")).unwrap();
+        assert!(!settled(&asked, &a, at) && settled(&(asked + &done), &a, at));
     }
 }

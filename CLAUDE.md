@@ -42,6 +42,12 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
 - Avisos do Claude Code: ele chama `smooth.exe --claude-hook --home <pasta>` (hooks em `~/.claude/settings.json`), que deixa um arquivo em
   `claude-news` e chama a barra com `Call::News`. Só o `PermissionRequest` responde, e só quando
   alguém clica em Permitir ou Negar; sem clique, fica calado e vale a pergunta do próprio Claude, que aparece ao mesmo tempo.
+- O aviso de uma sessão abre sozinho o painel de IA só com ela (`tell` em `app.rs`, `State::told`, `told` em `views/widgets.rs`), sem pegar o
+  teclado: 30 s quando ela espera, 12 s quando terminou. Se houver outro painel aberto, vira cartão na pilha. Desliga em `alerts.claude_opens`. Com a janela da sessão na frente nada aparece;
+  se ela ainda esperar quando o usuário sai dessa janela, o aviso vem nessa hora (`left_waiting`).
+- Perguntas (`AskUserQuestion`) também se respondem no painel: o `PermissionRequest` traz as opções (`Ask::questions`), `Picks` guarda a escolha,
+  e a resposta vai num arquivo `.answer` em `claude-news` que o hook devolve em `updatedInput.answers`. Escrever texto livre só no Claude.
+- Medidas dos painéis do Claude: `GAP` (entre coisas), `INSET` (margem do cartão), `BUTTON` (altura) e `FIELD` (canto), em `views/mod.rs`. Use essas.
 - O hook do pedido **continua vivo** quando a resposta vem do aplicativo Claude. Quem mostra que ela veio é a conversa (`claude::settled`,
   linhas `call-started` e `tool_result`, formato não documentado). Comando que não cabe inteiro no cartão não ganha o botão Permitir.
 - Contexto da sessão: os tokens da última resposta, lidos do fim da conversa; o tamanho da janela vem dos hooks e fica em `claude-models.json`.
@@ -52,7 +58,10 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
   ou enquanto uma espera o usuário (`claude_waits`): aí a parte de IA da barra fica da cor de aviso. O clique usa `claude://code/continue?session=local_…`,
   endereço do aplicativo Claude que não está na documentação: pode mudar.
 - Temas: Líquido (`Liquid`, vidro transparente de borda acesa), Fumê (`Dark`), Preto (`Black`) e Claro (`Light`). O "como o Windows" saiu.
-  O desfoque ao vivo vem pronto do Windows e não dá para reduzir; o Líquido escurece o claro (`slope`) e acende a borda (`gloss_pixels`).
+  O desfoque ao vivo do Windows é forte e não dá para reduzir. Por isso o Líquido tem o seu, na barra e nos painéis: `crates/compose/src/behind.rs`
+  junta imagens vivas da área de trabalho e das janelas que estão sob o vidro (`wins::below`), e o borrado é o `blur` da paleta (`Backdrop::Clear`).
+  Usa partes do Windows sem documentação; se faltarem, volta ao vidro do Windows (`Backdrop::Live`), que os outros temas ainda usam.
+  O Líquido também escurece o claro (`slope`) e acende a borda (`gloss_pixels`).
 - A sombra é oca (`shadow_pixels`): nada de preto por baixo do vidro, senão ele aparece quando o vidro some ou estica.
 
 ## Regras

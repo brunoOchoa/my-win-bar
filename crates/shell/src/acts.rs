@@ -445,10 +445,25 @@ impl App {
                     jobs::free_up(&self.link);
                 }
             }
-            Act::ClaudeAnswer(key, yes) => self.answer(&key, yes, at),
+            Act::ClaudePick(key, option) => self.pick(&key, |p, a| p.choose(a, option), at),
+            Act::ClaudeStep(key, on) => self.pick(
+                &key,
+                |p, _| {
+                    if !on {
+                        p.back();
+                    }
+                    on && p.go_on()
+                },
+                at,
+            ),
+            Act::ClaudeAnswer(key, yes) => {
+                self.answer(&key, yes, at);
+            }
             Act::ClaudeGo(id) => {
-                if let Some(s) = self.st.sessions.iter().find(|s| s.id == id).cloned() {
-                    self.go_to(&s.host, &s.pids, at);
+                let s = self.st.sessions.iter().find(|s| s.id == id).map(|s| (s.host.clone(), s.pids.clone()));
+                let told = || self.st.told.as_ref().filter(|n| n.session == id).map(|n| (n.host.clone(), n.pids.clone()));
+                if let Some((host, pids)) = s.or_else(told) {
+                    self.go_to(&host, &pids, at);
                 }
             }
             Act::LookForUpdate => self.look_for_update(),

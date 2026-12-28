@@ -101,13 +101,23 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.alerts.claude = Agents::All;
             return Some(vec![]);
         }
+        "sessions" | "sessions-ask" => {
+            if name == "sessions-ask" {
+                let options = ["Harbour blue", "Something lighter"].map(|o| (o.to_string(), "As on the old photos".to_string())).to_vec();
+                let q = smooth_core::claude::Question { text: "Which blue should the railing have, now that the pier is being painted?".into(), options, many: false };
+                st.sessions[0].ask = Some(smooth_core::claude::Ask { key: "1".into(), tool: "AskUserQuestion".into(), what: String::new(), most: 1, questions: vec![q] });
+                st.accounts.truncate(1);
+            }
+            st.apps.push(os::apps::App { id: "Claude".into(), name: "Claude".into(), ..Default::default() });
+            What::Widget(Island::Ai)
+        }
         "freed" => {
             st.freed = Some(Ok(1_900_000_000));
             What::Widget(Island::Memory)
         }
         "ask" | "ask-long" | "ask-panel" => {
             let what = if name == "ask-long" { "cargo test --workspace --all-features ".repeat(9) } else { "npm run build -- --out pier\ngit push origin harbour-lights".into() };
-            let ask = Some(smooth_core::claude::Ask { key: "1".into(), tool: "Bash".into(), what, most: 1 });
+            let ask = Some(smooth_core::claude::Ask { key: "1".into(), tool: "Bash".into(), what, most: 1, questions: vec![] });
             let s = &mut st.sessions[0];
             (s.ask, s.phase) = (ask.clone(), Phase::Approval);
             if name == "ask-panel" {
@@ -120,6 +130,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     phase: Phase::Approval,
                     project: String::new(),
                     text: String::new(),
+                    full: String::new(),
                     name: String::new(),
                     pids: vec![],
                     host: String::new(),
@@ -132,6 +143,45 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 st.stack.sessions.insert(id, news);
                 What::Note(id, true)
             }
+        }
+        "told" | "told-ask" | "told-pick" | "told-many" => {
+            let ask = (name == "told-ask").then(|| smooth_core::claude::Ask {
+                key: "1".into(),
+                tool: "Bash".into(),
+                what: "npm run build -- --out pier\ngit push origin harbour-lights".into(),
+                most: 1,
+                questions: vec![],
+            });
+            let option = |l: &str, d: &str| (l.to_string(), d.to_string());
+            let options = vec![option("Harbour blue", "As on the old photos"), option("Something lighter", "Easier to see at dusk"), option("Leave it as it is", "")];
+            let question = |many| smooth_core::claude::Question { text: "Which blue should the railing have, now that the pier is being painted?".into(), options: options.clone(), many };
+            let ask = match name {
+                "told-pick" => Some(vec![question(false)]),
+                "told-many" => Some(vec![question(false), question(true)]),
+                _ => None,
+            }
+            .map(|questions| smooth_core::claude::Ask { key: "1".into(), tool: "AskUserQuestion".into(), what: String::new(), most: 1, questions })
+            .or(ask);
+            if name == "told-many" {
+                st.picks = Some(smooth_core::claude::Picks { key: "1".into(), at: 1, chosen: vec![vec![0], vec![0, 1]] });
+            }
+            let phase = if name == "told-ask" { Phase::Approval } else { Phase::Question };
+            let full = "Which blue should the railing have?\n• Harbour blue, as on the old photos\n• Something lighter\n• Leave it as it is".into();
+            st.told = Some(smooth_core::claude::News {
+                session: "a".into(),
+                phase,
+                project: "harbour".into(),
+                text: String::new(),
+                full,
+                name: "Colours of the pier".into(),
+                pids: vec![],
+                host: String::new(),
+                transcript: String::new(),
+                ask,
+                model: String::new(),
+                window: 0,
+            });
+            What::Widget(Island::Ai)
         }
         "home" => What::Home,
         "month" => {
@@ -743,6 +793,7 @@ fn demo(skin: Skin, wall: Option<&str>, accent: Option<Color>) -> State {
         since: utc - ago,
         ask: None,
         context: Some((ago as u64 * 97 + 31_000, if ago > 5000 { 0 } else { 1_000_000 })),
+        model: if ago > 1000 { "claude-sonnet-5-6" } else { "claude-opus-5-6" }.into(),
     };
     st.sessions = vec![
         session("a", "Colours of the pier", Phase::Question, "Which blue should the railing have?", 40),

@@ -1,6 +1,7 @@
 //! Devices shared by the whole process, and surfaces to paint on.
 use crate::painter::{Painter, Shared};
 use std::cell::{Cell, RefCell};
+use std::ffi::c_void;
 use std::rc::Rc;
 use windows::core::*;
 use windows::Foundation::Size;
@@ -10,14 +11,18 @@ use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::DirectComposition::IDCompositionDesktopDevice;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::System::WinRT::Composition::*;
+use windows::Win32::System::WinRT::RoGetActivationFactory;
 use windows::UI::Composition::*;
 use windows_numerics::{Matrix3x2, Vector2};
 
 pub struct Gfx {
     pub compositor: Compositor,
+    /// The same compositor for those who know it as DirectComposition, if the system lets it be both.
+    pub(crate) composition: Option<IDCompositionDesktopDevice>,
     pub factory: ID2D1Factory1,
     device: RefCell<ID2D1Device>,
     d3d: RefCell<ID3D11Device>,
@@ -25,6 +30,26 @@ pub struct Gfx {
     pub shared: Rc<Shared>,
     /// Bumped when the graphics device is replaced; every surface must be painted again.
     generation: Cell<u64>,
+}
+
+/// Not in the documentation, but browsers have been built on it for years.
+#[interface("22118adf-23f1-4801-bcfa-66cbf48cc51b")]
+unsafe trait IInteropCompositorFactory: IUnknown {
+    // Those of `IInspectable`.
+    fn iids(&self) -> HRESULT;
+    fn class_name(&self) -> HRESULT;
+    fn trust(&self) -> HRESULT;
+    fn create(&self, device: *mut c_void, callback: *mut c_void, iid: *const GUID, out: *mut *mut c_void) -> HRESULT;
+}
+/// A compositor that also takes live pictures of windows into its tree.
+fn both() -> Result<(Compositor, IDCompositionDesktopDevice)> {
+    unsafe {
+        let f: IInteropCompositorFactory = RoGetActivationFactory(h!("Windows.UI.Composition.Compositor"))?;
+        let mut out = std::ptr::null_mut();
+        f.create(std::ptr::null_mut(), std::ptr::null_mut(), &IDCompositionDesktopDevice::IID, &mut out).ok()?;
+        let dev = IDCompositionDesktopDevice::from_raw(out);
+        Ok((dev.cast()?, dev))
+    }
 }
 
 /// Painting happens on the processor: a page is a few milliseconds of work, once, and every
@@ -48,12 +73,15 @@ impl Gfx {
     /// The calling thread needs a dispatcher queue.
     pub fn new() -> Result<Rc<Gfx>> {
         unsafe {
-            let compositor = Compositor::new()?;
+            let (compositor, composition) = match both() {
+                Ok((c, d)) => (c, Some(d)),
+                Err(_) => (Compositor::new()?, None),
+            };
             let factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let d3d = d3d_device()?;
             let device = factory.CreateDevice(&d3d.cast::<IDXGIDevice>()?)?;
             let surfaces = compositor.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&device)?;
-            Ok(Rc::new(Gfx { compositor, shared: Rc::new(Shared::new(&factory)?), factory, device: RefCell::new(device), d3d: RefCell::new(d3d), surfaces, generation: Cell::new(1) }))
+            Ok(Rc::new(Gfx { compositor, composition, shared: Rc::new(Shared::new(&factory)?), factory, device: RefCell::new(device), d3d: RefCell::new(d3d), surfaces, generation: Cell::new(1) }))
         }
     }
     /// Only what is needed to measure text.

@@ -143,7 +143,11 @@ impl Goo {
         let b = bounds(film.iter().flat_map(|f| f.pieces.iter().flatten()).filter(|p| **p != AWAY));
         for v in [&look.backdrop, &look.tint] {
             let s = c.CreateSpriteVisual()?;
-            s.SetBrush(&v.Brush()?)?;
+            let clear = look.clear.borrow().clone().filter(|_| v == &look.backdrop);
+            match clear {
+                Some(l) => s.SetBrush(&l.brush(c, (b.x, b.y))?.1)?,
+                None => s.SetBrush(&v.Brush()?)?,
+            }
             // A picture of the wallpaper is as big as the screen and has to stay where it is.
             if v == &look.backdrop && look.backdrop.Size()? == whole {
                 s.SetSize(whole)?;
@@ -324,6 +328,8 @@ pub struct Pool {
     lights: Vec<SpriteVisual>,
     /// Behind it is a picture of the wallpaper, which stays as big as the screen, see `Goo::new`.
     still: bool,
+    /// Behind it is a live picture that has to be told where it is painted.
+    picture: Option<CompositionSurfaceBrush>,
     /// All of the screen but the glass that is held: what is under it does not show through.
     around: CompositionPathGeometry,
     roots: Vec<ContainerVisual>,
@@ -343,8 +349,17 @@ impl Pool {
         body.SetSize(whole)?;
         body.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
         let fill = [c.CreateSpriteVisual()?, c.CreateSpriteVisual()?];
+        let mut picture = None;
         for (v, of) in fill.iter().zip([&look.backdrop, &look.tint]) {
-            v.SetBrush(&of.Brush()?)?;
+            let clear = look.clear.borrow().clone().filter(|_| of == &look.backdrop);
+            match clear {
+                Some(l) => {
+                    let (seen, brush) = l.brush(c, (0.0, 0.0))?;
+                    v.SetBrush(&brush)?;
+                    picture = Some(seen);
+                }
+                None => v.SetBrush(&of.Brush()?)?,
+            }
             v.SetSize(whole)?;
             body.Children()?.InsertAtTop(v)?;
         }
@@ -378,7 +393,7 @@ impl Pool {
         for r in &roots {
             r.SetClip(&c.CreateGeometricClipWithGeometry(&around)?)?;
         }
-        Ok(Pool { gfx: gfx.clone(), below, rim, geo, fill, shadows, lights, still, around, roots, last: vec![], _bare: bare })
+        Ok(Pool { gfx: gfx.clone(), below, rim, geo, fill, shadows, lights, still, picture, around, roots, last: vec![], _bare: bare })
     }
     /// Where the glasses are now, in the order they were given. The one that is `held` reaches out for the others by `melt` pixels.
     pub fn pour(&mut self, shapes: &[Shape], held: usize, melt: f32) -> Result<()> {
@@ -403,6 +418,9 @@ impl Pool {
                 v.SetOffset(Vector3 { X: b.x, Y: b.y, Z: 0.0 })?;
                 v.SetSize(Vector2 { X: b.w, Y: b.h })?;
             }
+        }
+        if let Some(p) = &self.picture {
+            p.SetOffset(windows_numerics::Vector2 { X: -b.x, Y: -b.y })?;
         }
         for ((v, reach), s) in self.shadows.iter().zip(shapes) {
             let (o, size) = cast(s.rect, *reach);
