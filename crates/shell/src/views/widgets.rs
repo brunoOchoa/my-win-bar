@@ -512,13 +512,21 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
         ui.p.circle(r.x + 19.0, r.y + ABOVE + 10.0, 4.5, col);
         let top = r.h - s.ask.as_ref().map_or(0.0, |w| GAP + super::ask_height(st, w, INSIDE) + INSET - BELOW);
         // Everything ends before the button, so that nothing runs into it.
-        let go = rect(r.right() - INSET - BUTTON, r.y + (top - BUTTON) / 2.0, BUTTON, BUTTON);
-        let mut q = rect(r.x + INSET + 20.0, r.y + ABOVE, go.x - INSET - r.x - INSET - 20.0, top - ABOVE - BELOW);
+        // One that waits stays until it has its answer. For the others there is a way off the list, above or beside the button.
+        let (drops, pair) = (!s.phase.waits(), BUTTON * 2.0 + GAP / 2.0);
+        let above = drops && top >= pair + ABOVE * 2.0;
+        let go = rect(r.right() - INSET - BUTTON, r.y + if above { (top + pair) / 2.0 - BUTTON } else { (top - BUTTON) / 2.0 }, BUTTON, BUTTON);
+        let off = if above { go.offset(0.0, -BUTTON - GAP / 2.0) } else { go.offset(-BUTTON - GAP / 2.0, 0.0) };
+        let mut q = rect(r.x + INSET + 20.0, r.y + ABOVE, if drops { off.x } else { go.x } - INSET - r.x - INSET - 20.0, top - ABOVE - BELOW);
         let mut t = q.cut_top(20.0);
         // Not only the row leads there: a sign that says so.
         ui.p.fill(go, BUTTON / 2.0, CLAY.alpha(if c.dark { 0.24 } else { 0.18 }));
         ui.p.icon(g::WINDOW, go, 11.0, c.text);
         ui.spot(go, tr("Open in Claude"), BUTTON / 2.0, Act::ClaudeGo(s.id.clone()));
+        if drops {
+            ui.p.icon(g::CLOSE, off, 10.0, c.dim);
+            ui.spot(off, tr("Take off the list"), BUTTON / 2.0, Act::ClaudeDrop(s.id.clone()));
+        }
         let ago = super::home::ago(st, s.since);
         let ago = if s.model.is_empty() { ago } else { format!("{} · {ago}", smooth_core::claude::model_name(&s.model)) };
         let w = ui.p.measure(&ago, 11.5, 400) + 4.0;

@@ -239,6 +239,8 @@ pub enum Act {
     ClaudeNews(smooth_core::config::Agents),
     /// Go to one of its sessions.
     ClaudeGo(String),
+    /// Take it off the list. It goes on as it is.
+    ClaudeDrop(String),
     FreeMemory,
     /// Let it do what it asks for, or not: the key of the question.
     ClaudeAnswer(String, bool),

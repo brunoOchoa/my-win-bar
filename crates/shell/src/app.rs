@@ -178,7 +178,7 @@ pub struct App {
     asked: HashMap<String, Instant>,
     /// Sessions that began to wait while the user looked at their window.
     looked: Vec<String>,
-    heard: jobs::Heard,
+    pub heard: jobs::Heard,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
     /// Where it is, on which input window.

@@ -227,7 +227,8 @@ impl Palette {
                 on_accent,
                 tint: [(0.0, ink(0.0)), (0.45, ink(0.03)), (1.0, ink(0.06))],
                 solid: rgb(0x191c22),
-                rim: [(0.0, Color::WHITE.alpha(0.8)), (0.35, Color::WHITE.alpha(0.2)), (0.65, Color::WHITE.alpha(0.16)), (1.0, Color::WHITE.alpha(0.62))],
+                // Only a hint of an edge all around. What lights it up is the gloss.
+                rim: [(0.0, Color::WHITE.alpha(0.2)), (0.35, Color::WHITE.alpha(0.12)), (0.65, Color::WHITE.alpha(0.1)), (1.0, Color::WHITE.alpha(0.16))],
                 good: rgb(0x4ade80),
                 warn: rgb(0xff8a5c),
                 bad: rgb(0xff6577),

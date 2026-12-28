@@ -400,6 +400,8 @@ pub struct Heard {
     pub said: HashMap<String, (smooth_core::claude::News, i64)>,
     /// How many tokens each model can keep in mind.
     pub windows: HashMap<String, u64>,
+    /// What the user took off the list, and when.
+    pub gone: HashMap<String, i64>,
 }
 pub fn claude_models() -> PathBuf {
     data_dir().join("claude-models.json")
@@ -456,6 +458,8 @@ pub fn sessions(heard: &Heard) -> Vec<smooth_core::claude::Session> {
             (n, window.map_or(0, |w| smooth_core::claude::room(&model, w, n, &settings)))
         });
     }
+    let now = os::util::now();
+    all.retain(|s| s.counts(now, heard.gone.get(&s.id).copied()));
     smooth_core::claude::order(&mut all);
     all
 }

@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Foundation::{IReference, PropertyValue, TimeSpan};
-use windows::Graphics::Effects::IGraphicsEffectSource;
+use windows::Graphics::Effects::{IGraphicsEffect, IGraphicsEffectSource};
 use windows::UI::Composition::*;
 use windows_numerics::{Vector2, Vector3};
 
@@ -48,12 +48,13 @@ pub struct GlassStyle {
     /// One for each roundness, painted when it is first needed.
     shadows: RefCell<Vec<(u32, CompositionNineGridBrush)>>,
     glosses: RefCell<Vec<(u32, u32, CompositionNineGridBrush)>>,
+    bends: RefCell<Vec<(u32, u32, CompositionNineGridBrush)>>,
     scale: f32,
 }
 
 impl GlassStyle {
     pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32) -> Result<GlassStyle> {
-        Ok(GlassStyle { backdrop, shadow_reach: (40.0 * scale).round(), gfx: gfx.clone(), strength, shadows: Default::default(), glosses: Default::default(), scale })
+        Ok(GlassStyle { backdrop, shadow_reach: (40.0 * scale).round(), gfx: gfx.clone(), strength, shadows: Default::default(), glosses: Default::default(), bends: Default::default(), scale })
     }
     /// The shadow of glass with such corners. A rounder one would show dark tips of a shadow made for a sharper one.
     fn shadow(&self, corner: f32) -> Result<CompositionNineGridBrush> {
@@ -71,6 +72,24 @@ impl GlassStyle {
         nine.SetInsets(inset)?;
         nine.SetSource(layer.brush())?;
         self.shadows.borrow_mut().push((corner as u32, nine.clone()));
+        Ok(nine)
+    }
+    /// The part along the edge, `wide` pixels of it.
+    fn bend(&self, corner: f32, wide: f32) -> Result<CompositionNineGridBrush> {
+        let (gfx, corner) = (&self.gfx, corner.round().max(4.0));
+        let key = (corner as u32, wide.round() as u32);
+        if let Some(s) = self.bends.borrow().iter().find(|s| (s.0, s.1) == key) {
+            return Ok(s.2.clone());
+        }
+        let n = (corner * 2.0) as u32 + 2;
+        let px = bend_pixels((n, n), corner, wide.min(corner));
+        let layer = gfx.layer()?;
+        layer.paint(n as f32, n as f32, 1.0, |p| p.raw(n, n, &px))?;
+        layer.stretch()?;
+        let nine = gfx.compositor.CreateNineGridBrush()?;
+        nine.SetInsets(corner)?;
+        nine.SetSource(layer.brush())?;
+        self.bends.borrow_mut().push((key.0, key.1, nine.clone()));
         Ok(nine)
     }
     /// The light along the inside of the edge.
@@ -108,19 +127,32 @@ fn away((x, y): (u32, u32), (w, h): (u32, u32), margin: f32, corner: f32) -> (f3
     };
     (d, (nx * px.signum(), ny * py.signum()))
 }
-/// Thick glass gathers light where it bends: along the edge, most of it at the upper left and, through the glass, at the lower right.
+/// Thick glass gathers light where it bends: a hair of it along the top and the bottom, which is gone towards the sides, and a breath below.
 pub fn gloss_pixels((w, h): (u32, u32), corner: f32, scale: f32, much: f32) -> Vec<u8> {
     let mut out = Vec::with_capacity((w * h * 4) as usize);
     for y in 0..h {
         for x in 0..w {
-            let (d, (nx, ny)) = away((x, y), (w, h), 0.0, corner);
+            let (d, (_, ny)) = away((x, y), (w, h), 0.0, corner);
             let deep = (-d).max(0.0);
             // It has to be over where the picture begins to be stretched.
             let end = (1.0 - deep / corner).clamp(0.0, 1.0) * (1.0 - d).clamp(0.0, 1.0);
-            let lit = (nx * 0.5 + ny * 0.866).abs();
+            // Below there is less of it.
+            let lit = ny.abs().powi(3) * if ny < 0.0 { 1.0 } else { 0.7 };
             let e = deep / scale;
-            let a = (0.42 * lit * lit * (-e / 1.6).exp() + 0.17 * (0.35 + 0.65 * lit) * (-e / 5.5).exp()) * end * much;
+            let a = (0.34 * lit * (-e / 1.1).exp() + 0.1 * (0.3 + 0.7 * lit) * (-e / 4.5).exp()) * end * much;
             let v = (a.clamp(0.0, 1.0) * 255.0).round() as u8;
+            out.extend_from_slice(&[v; 4]);
+        }
+    }
+    out
+}
+/// Where the edge of the glass bends what is behind it: all of it at the very edge, nothing `wide` pixels further in.
+fn bend_pixels((w, h): (u32, u32), corner: f32, wide: f32) -> Vec<u8> {
+    let mut out = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let t = (1.0 + away((x, y), (w, h), 0.0, corner).0.min(0.0) / wide).clamp(0.0, 1.0);
+            let v = (t * t * (3.0 - 2.0 * t) * 255.0).round() as u8;
             out.extend_from_slice(&[v; 4]);
         }
     }
@@ -163,6 +195,8 @@ pub struct Shape {
 /// Everything of a glass but its content. It is out of sight while liquid takes its place.
 pub(crate) struct Chrome {
     pub backdrop: SpriteVisual,
+    /// The same once more, bent, along the edge: further out it comes from further in.
+    pub bends: [SpriteVisual; 2],
     pub tint: SpriteVisual,
     pub gloss: SpriteVisual,
     pub shadow: SpriteVisual,
@@ -183,13 +217,17 @@ pub(crate) struct Clear {
 impl Clear {
     /// For something with its corner at `at`. The first one is the picture, for moving it.
     pub fn brush(&self, c: &Compositor, at: (f32, f32)) -> Result<(CompositionSurfaceBrush, CompositionEffectBrush)> {
+        let b = self.picture(c, at)?;
+        let e = through(c, &b.cast()?, &self.pal, self.sigma)?;
+        Ok((b, e))
+    }
+    fn picture(&self, c: &Compositor, at: (f32, f32)) -> Result<CompositionSurfaceBrush> {
         let b = c.CreateSurfaceBrushWithSurface(&self.surface)?;
         b.SetStretch(CompositionStretch::None)?;
         b.SetHorizontalAlignmentRatio(0.0)?;
         b.SetVerticalAlignmentRatio(0.0)?;
         b.SetOffset(Vector2 { X: -at.0, Y: -at.1 })?;
-        let e = through(c, &b.cast()?, &self.pal, self.sigma)?;
-        Ok((b, e))
+        Ok(b)
     }
 }
 /// Where the picture of a shadow goes for glass at `r`.
@@ -214,6 +252,20 @@ impl Drop for Bare {
 impl Chrome {
     fn apply(&self) {
         let on = self.hidden.get() == 0;
+        for v in &self.bends {
+            // The liquid has none; it must not be there all at once when that is over.
+            if on && !v.IsVisible().unwrap_or(true) {
+                let come = || -> Result<()> {
+                    let a = v.Compositor()?.CreateScalarKeyFrameAnimation()?;
+                    a.InsertKeyFrame(0.0, 0.0)?;
+                    a.InsertKeyFrame(1.0, 1.0)?;
+                    a.SetDuration(span(Duration::from_millis(260)))?;
+                    v.StartAnimation(h!("Opacity"), &a)
+                };
+                let _ = come();
+            }
+            let _ = v.SetIsVisible(on);
+        }
         for v in [&self.backdrop, &self.tint, &self.gloss, &self.shadow] {
             let _ = v.SetIsVisible(on);
         }
@@ -273,7 +325,8 @@ impl Glass {
         body.SetSize(Vector2 { X: overlay.0, Y: overlay.1 })?;
         body.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
         let (backdrop, tint, gloss) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
-        for v in [&backdrop, &tint, &gloss] {
+        let bends = [c.CreateSpriteVisual()?, c.CreateSpriteVisual()?];
+        for v in [&backdrop, &bends[0], &bends[1], &tint, &gloss] {
             v.StartAnimation(h!("Offset"), &pos3)?;
             v.StartAnimation(h!("Size"), &size)?;
             body.Children()?.InsertAtTop(v)?;
@@ -302,7 +355,7 @@ impl Glass {
             gfx: gfx.clone(),
             root,
             props,
-            chrome: Rc::new(Chrome { backdrop, tint, gloss, shadow, rim, clear: RefCell::new(None), reach: Cell::new(0.0), hidden: Cell::new(0) }),
+            chrome: Rc::new(Chrome { backdrop, bends, tint, gloss, shadow, rim, clear: RefCell::new(None), reach: Cell::new(0.0), hidden: Cell::new(0) }),
             goo: RefCell::new(None),
             content,
             above,
@@ -326,6 +379,22 @@ impl Glass {
         self.frost.replace(Some(v));
         Ok(())
     }
+    /// What is behind as the edge shows it: at the very edge, that from `far` pixels further in.
+    fn bent(&self, s: &GlassStyle, l: &Clear, radius: f32, wide: f32, far: f32) -> Result<CompositionBrush> {
+        let c = &self.gfx.compositor;
+        let b = l.picture(c, (0.0, 0.0))?;
+        b.StartAnimation(h!("Offset"), &self.expr(h!("Vector2(g.w * g.ax - g.px, g.h * g.ay - g.py)"))?)?;
+        b.StartAnimation(h!("CenterPoint"), &self.expr(h!("Vector2(g.px + g.w * (0.5 - g.ax), g.py + g.h * (0.5 - g.ay))"))?)?;
+        // Of something small it must not show only the middle.
+        let grow = |n: &str| format!("1 + 2 * Min({far}, g.{n} / 5) / Max(g.{n}, 1)");
+        b.StartAnimation(h!("Scale"), &self.expr(&HSTRING::from(format!("Vector2({}, {})", grow("w"), grow("h"))))?)?;
+        let (src, mask) = (CompositionEffectSourceParameter::Create(h!("behind"))?, CompositionEffectSourceParameter::Create(h!("edge"))?);
+        let fx = Effect::within(seen(src.cast()?, &l.pal, l.sigma * 0.5)?.cast()?, mask.cast()?);
+        let e = c.CreateEffectFactory(&fx)?.CreateBrush()?;
+        e.SetSourceParameter(h!("behind"), &b)?;
+        e.SetSourceParameter(h!("edge"), &s.bend(radius, wide)?)?;
+        e.cast()
+    }
     /// A formula in which `g` is the shape.
     fn expr(&self, e: &HSTRING) -> Result<ExpressionAnimation> {
         let x = self.gfx.compositor.CreateExpressionAnimationWithExpression(e)?;
@@ -342,6 +411,10 @@ impl Glass {
             _ => None,
         };
         self.chrome.clear.replace(clear.clone());
+        for (v, (wide, far)) in self.chrome.bends.iter().zip([(15.0, 9.0), (6.0, 20.0)]) {
+            let bent = clear.as_ref().and_then(|l| self.bent(s, l, radius, wide * s.scale, far * s.scale).ok());
+            v.SetBrush(bent.as_ref())?;
+        }
         match &s.backdrop {
             Backdrop::Clear(_) if clear.is_some() => {
                 if let Some(l) = &clear {
@@ -606,18 +679,17 @@ impl Glass {
 /// What is behind the glass, in the colours it has through it.
 fn through(c: &Compositor, behind: &CompositionBrush, p: &Palette, sigma: f32) -> Result<CompositionEffectBrush> {
     let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
-    // Raw blur washes colours out; put some life back.
-    let mut src = src.cast::<IGraphicsEffectSource>()?;
+    let brush = c.CreateEffectFactory(&seen(src.cast()?, p, sigma)?)?.CreateBrush()?;
+    brush.SetSourceParameter(h!("behind"), behind)?;
+    Ok(brush)
+}
+fn seen(mut src: IGraphicsEffectSource, p: &Palette, sigma: f32) -> Result<IGraphicsEffect> {
     if sigma > 0.0 {
         src = Effect::blur(src, sigma).cast()?;
     }
-    let mut fx = Effect::saturation(src, p.life);
-    if p.slope < 1.0 {
-        fx = Effect::level(fx.cast()?, p.slope, p.lift);
-    }
-    let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
-    brush.SetSourceParameter(h!("behind"), behind)?;
-    Ok(brush)
+    // Raw blur washes colours out; put some life back.
+    let fx = Effect::saturation(src, p.life);
+    Ok(if p.slope < 1.0 { Effect::level(fx.cast()?, p.slope, p.lift) } else { fx })
 }
 
 /// Run one number on a spring in the compositor, starting from where it is and how fast it moves.

@@ -782,6 +782,7 @@ fn demo(skin: Skin, wall: Option<&str>, accent: Option<Color>) -> State {
         plan("codex", "Codex", "Codex", vec![win("", 81.0, 9000, 18000), win("", 61.0, 2 * 86400, 7 * 86400)], 4000),
     ];
     let session = |id: &str, name: &str, phase, text: &str, ago| smooth_core::claude::Session {
+        visited: false,
         id: id.into(),
         name: name.into(),
         project: "harbour".into(),

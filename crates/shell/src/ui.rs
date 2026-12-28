@@ -244,7 +244,9 @@ impl<'a, 'p> Ui<'a, 'p> {
     pub fn edge(&self, r: Rect, radius: f32) {
         if self.c.gloss >= 1.0 {
             let w = |a| Color::WHITE.alpha(a);
-            self.p.stroke_gradient(r, radius, 1.0, &[(0.0, w(0.42)), (0.4, w(0.09)), (0.7, w(0.07)), (1.0, w(0.28))]);
+            // The light ends within the corners, however high it is.
+            let k = (radius * 0.7 / r.h.max(1.0)).min(0.45);
+            self.p.stroke_down(r, radius, 1.0, &[(0.0, w(0.24)), (k, w(0.07)), (1.0 - k, w(0.05)), (1.0, w(0.15))]);
         }
     }
     pub fn card(&self, r: Rect) {

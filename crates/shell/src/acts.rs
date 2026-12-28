@@ -459,6 +459,11 @@ impl App {
             Act::ClaudeAnswer(key, yes) => {
                 self.answer(&key, yes, at);
             }
+            Act::ClaudeDrop(id) => {
+                self.st.sessions.retain(|s| s.id != id);
+                self.heard.gone.insert(id, smooth_platform::util::now());
+                self.dirty |= topic::LIMITS;
+            }
             Act::ClaudeGo(id) => {
                 let s = self.st.sessions.iter().find(|s| s.id == id).map(|s| (s.host.clone(), s.pids.clone()));
                 let told = || self.st.told.as_ref().filter(|n| n.session == id).map(|n| (n.host.clone(), n.pids.clone()));

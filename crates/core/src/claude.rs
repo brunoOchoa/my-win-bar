@@ -249,6 +249,8 @@ pub struct Session {
     pub context: Option<(u64, u64)>,
     /// The model of its last answer.
     pub model: String,
+    /// It has done nothing since it was opened.
+    pub visited: bool,
 }
 /// The last folder of a path.
 fn folder(path: &str) -> String {
@@ -270,6 +272,9 @@ impl Session {
         };
         let since = ["statusUpdatedAt", "updatedAt", "startedAt"].iter().find_map(|k| v.get(k)?.as_i64()).unwrap_or(0) / 1000;
         let pid = v.get("pid")?.as_u64()? as u32;
+        let when = |k: &str| v.get(k).and_then(Value::as_i64);
+        // Its state is written down for the first time in the moment after the start.
+        let visited = when("startedAt").zip(when("statusUpdatedAt")).is_some_and(|(a, b)| b - a < 3000);
         Some(Session {
             id: s("sessionId").into(),
             name: s("name").into(),
@@ -283,6 +288,7 @@ impl Session {
             ask: None,
             context: None,
             model: String::new(),
+            visited,
         })
     }
     /// What it said last, `at` that time, knows more than its own notes. `written`: when the conversation last went on.
@@ -301,6 +307,17 @@ impl Session {
                 (self.phase, self.since) = (n.phase, at);
             }
         }
+    }
+    /// Whether to show it. The Claude app keeps a program running for every conversation somebody has looked at, so there one that rests
+    /// is not one that is open. `gone`: when the user took it off the list, until it does something new.
+    pub fn counts(&self, now: i64, gone: Option<i64>) -> bool {
+        /// How long an answer is news.
+        const NEWS: i64 = 3600;
+        if self.phase.waits() {
+            return true;
+        }
+        let rests = self.phase != Phase::Working;
+        gone.is_none_or(|t| self.since > t) && (self.host.is_empty() || !rests || now - self.since < NEWS && !(self.phase == Phase::Idle && self.visited))
     }
     /// What to show it as.
     pub fn title(&self) -> &str {
@@ -687,6 +704,7 @@ mod tests {
         };
         let after = |was, p, at, written| {
             let mut s = Session {
+                visited: false,
                 model: String::new(),
                 id: "a".into(),
                 name: "".into(),
@@ -705,6 +723,7 @@ mod tests {
         };
         let ask = Some(Ask { key: "k".into(), tool: "Bash".into(), what: "ls".into(), most: 1, questions: vec![] });
         let mut s = Session {
+            visited: false,
             model: String::new(),
             id: "a".into(),
             name: "".into(),
@@ -732,6 +751,7 @@ mod tests {
     #[test]
     fn who_waits_comes_first() {
         let s = |id: &str, phase, since| Session {
+            visited: false,
             model: String::new(),
             id: id.into(),
             name: "".into(),
@@ -770,6 +790,22 @@ mod tests {
         assert_eq!(read(&v.to_string()).unwrap().full, "Done\n• one\n• two");
     }
 
+    #[test]
+    fn a_conversation_that_was_only_looked_at_is_not_on_the_list() {
+        let s = |host: &str, status: &str, at: i64| {
+            Session::read(&format!(r#"{{"pid":7,"sessionId":"a","hostSessionId":"{host}","status":"{status}","startedAt":1000000,"statusUpdatedAt":{at}}}"#)).unwrap()
+        };
+        let app = "local_a";
+        assert!(!s(app, "idle", 1000100).counts(1010, None));
+        // In a terminal it has a window of its own.
+        assert!(s("", "idle", 1000100).counts(90000, None));
+        // It answered, which is news for a while.
+        assert!(s(app, "idle", 1100000).counts(1200, None) && !s(app, "idle", 1100000).counts(9000, None));
+        assert!(s(app, "busy", 1000100).counts(90000, None));
+        // Taken off the list, until something happens or it needs somebody.
+        assert!(!s(app, "idle", 1100000).counts(1200, Some(1150)) && !s("", "busy", 1100000).counts(1200, Some(1150)));
+        assert!(s(app, "idle", 1160000).counts(1200, Some(1150)) && s(app, "waiting", 1100000).counts(1200, Some(1150)));
+    }
     #[test]
     fn questions_are_answered_one_after_the_other() {
         let input = json!({"questions": [

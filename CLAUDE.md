@@ -58,13 +58,16 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
 - Liberar memória (`free_up` em `platform/src/stats.rs`) só mexe em programas grandes, parados e sem janela na tela. Tirar de todos dá um número
   mais bonito, mas o PC engasga depois, ao trazer tudo de volta do disco.
 - Sessões abertas: lidas de `~/.claude/sessions/*.json`, a cada 2 s e só com o painel de IA aberto
-  ou enquanto uma espera o usuário (`claude_waits`): aí a parte de IA da barra fica da cor de aviso. O clique usa `claude://code/continue?session=local_…`,
-  endereço do aplicativo Claude que não está na documentação: pode mudar.
+  ou enquanto uma espera o usuário (`claude_waits`): aí a parte de IA da barra fica da cor de aviso. O aplicativo mantém um processo para
+  cada conversa só visitada; `Session::counts` tira essas, as paradas há mais de 1 h e as que o usuário tirou da lista (`Heard::gone`, até
+  fazerem algo novo). O clique usa `claude://code/continue?session=local_…`, endereço do aplicativo Claude que não está na documentação:
+  pode mudar.
 - Temas: Líquido (`Liquid`, vidro transparente de borda acesa), Fumê (`Dark`), Preto (`Black`) e Claro (`Light`). O "como o Windows" saiu.
   O desfoque ao vivo do Windows é forte e não dá para reduzir. Por isso o Líquido tem o seu, na barra e nos painéis: `crates/compose/src/behind.rs`
   junta imagens vivas da área de trabalho e das janelas que estão sob o vidro (`wins::below`), e o borrado é o `blur` da paleta (`Backdrop::Clear`).
   Usa partes do Windows sem documentação; se faltarem, volta ao vidro do Windows (`Backdrop::Live`), que os outros temas ainda usam.
-  O Líquido também escurece o claro (`slope`) e acende a borda (`gloss_pixels`).
+  O Líquido também escurece o claro (`slope`). A borda é quase nada (`rim`); a luz fina em cima e embaixo é do `gloss_pixels`, e a distorção das
+  beiradas são duas cópias ampliadas do fundo que só aparecem ali (`Glass::bent`, `bend_pixels`). A gota não tem distorção; ela entra aos poucos depois.
 - A sombra é oca (`shadow_pixels`): nada de preto por baixo do vidro, senão ele aparece quando o vidro some ou estica.
 
 ## Regras

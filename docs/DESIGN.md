@@ -52,6 +52,9 @@ thumbnails of the desktop and of the windows under the glass where those are, an
 compositor that is DirectComposition at the same time (`gfx::both`, not documented); without it, *clear* falls back to *live*. The list of windows is
 looked at again on window events, never per frame; the pictures move by themselves.
 
+The compositor has no displacement effect, so the edge of clear glass bends in two steps: the same picture, enlarged a little and then more, seen
+only through masks along the edge (`Glass::bent`).
+
 The live backdrop shows what is behind the *window*, never the glass below in the same window. So a menu, which opens over panels, has a second
 blur between backdrop and tint that takes care of those (`Glass::over`).
 
