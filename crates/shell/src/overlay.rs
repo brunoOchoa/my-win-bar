@@ -525,7 +525,7 @@ impl Overlay {
         use smooth_core::stack;
         let up = st.cfg.bar.edge == Edge::Bottom;
         let pill = pill.filter(|_| st.stack.monitor == self.m.id);
-        let places = pill.map_or(vec![], |p| stack::places(st.stack.cards.len(), st.stack.open, p, up, (self.ctx.w, layout::MARGIN)));
+        let places = pill.map_or(vec![], |p| stack::places(&st.stack.cards.iter().map(|c| crate::views::card_height(st, c.0)).collect::<Vec<_>>(), st.stack.open, p, up, (self.ctx.w, layout::MARGIN)));
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let source = self.bar.iter().find(|b| b.0 == Island::Pill && self.side.shows(b.0)).map(|b| &b.1.glass);
         let (none_before, mut old) = (self.cards.is_empty(), std::mem::take(&mut self.cards));

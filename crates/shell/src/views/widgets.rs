@@ -3,6 +3,7 @@ use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::agents::Phase;
+use smooth_core::claude::Session;
 use smooth_core::config::{Count, Island, Seat};
 use smooth_core::date::{Date, DAY};
 use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
@@ -304,7 +305,19 @@ fn sessions_height(st: &State) -> f32 {
     if st.sessions.is_empty() {
         0.0
     } else {
-        SESSIONS + st.sessions.len() as f32 * SESSION
+        SESSIONS + st.sessions.iter().map(session_height).sum::<f32>()
+    }
+}
+const CONTEXT: f32 = 20.0;
+fn session_height(s: &Session) -> f32 {
+    SESSION + if s.context.is_some() { CONTEXT } else { 0.0 } + s.ask.as_ref().map_or(0.0, super::ask_height)
+}
+/// 313k, 1.2M.
+fn tokens(n: u64) -> String {
+    match n {
+        0..=999 => n.to_string(),
+        1000..=999_499 => format!("{}k", (n + 500) / 1000),
+        _ => format!("{:.1}M", n as f64 / 1e6),
     }
 }
 /// The open sessions of Claude Code; a click goes there.
@@ -317,9 +330,10 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
     ui.right("Claude Code", h.cut_right(120.0).inset(4.0, 0.0), 12.0, 400, c.faint);
     ui.text(tr("Sessions"), h.inset(4.0, 0.0), 12.5, 600, c.dim);
     for s in &st.sessions {
-        let mut r = a.cut_top(SESSION);
+        let high = session_height(s);
+        let mut r = a.cut_top(high);
         // The last one has no room for the gap below it.
-        r.h = SESSION - 10.0;
+        r.h = high - 10.0;
         ui.card(r);
         let (what, col) = match s.phase {
             Phase::Idle => (tr("Idle"), c.faint),
@@ -336,10 +350,16 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
                 },
             ),
         };
-        let more = if s.text.is_empty() && !s.name.is_empty() { &s.project } else { &s.text };
+        let more = if let Some(w) = &s.ask {
+            &w.tool
+        } else if s.text.is_empty() && !s.name.is_empty() {
+            &s.project
+        } else {
+            &s.text
+        };
         let below = if more.is_empty() { what.to_string() } else { format!("{what} · {more}") };
         ui.spot(r, &format!("{}: {below}", s.title()), 18.0, Act::ClaudeGo(s.id.clone()));
-        ui.p.circle(r.x + 19.0, r.cy(), 4.5, col);
+        ui.p.circle(r.x + 19.0, r.y + (SESSION - 10.0) / 2.0, 4.5, col);
         let mut q = rect(r.x + 36.0, r.y + 7.0, r.w - 50.0, r.h - 14.0);
         let mut t = q.cut_top(20.0);
         let ago = super::home::ago(st, s.since);
@@ -348,6 +368,24 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
         t.cut_right(8.0);
         ui.text(s.title(), t, 13.0, 600, c.text);
         ui.text(&below, q.cut_top(18.0), 12.0, 400, if s.phase.waits() { c.text } else { c.dim });
+        if let Some((n, most)) = s.context {
+            let mut l = q.cut_top(CONTEXT);
+            l.cut_top(2.0);
+            let v = if most > 0 { n as f32 / most as f32 } else { 0.0 };
+            let said = if most > 0 { format!("{} · {}", percent(v), tokens(n)) } else { tokens(n) };
+            let w = ui.p.measure(tr("Context"), 11.5, 400) + 10.0;
+            ui.text(tr("Context"), l.cut_left(w), 11.5, 400, c.faint);
+            ui.right(&said, l.cut_right(78.0), 11.5, 400, if v > 0.8 { load_color(&c, v) } else { c.dim });
+            if most > 0 {
+                let b = rect(l.x, l.cy() - 2.0, l.w - 4.0, 5.0);
+                ui.p.fill(b, 2.5, load_track(&c, v));
+                ui.p.fill(rect(b.x, b.y, (b.w * v.min(1.0)).max(5.0), b.h), 2.5, load_color(&c, v));
+            }
+        }
+        if let Some(w) = &s.ask {
+            let h = super::ask_height(w) + 4.0;
+            super::ask(ui, rect(r.x + 14.0, r.bottom() - h, r.w - 28.0, h), w, Act::ClaudeGo(s.id.clone()));
+        }
     }
 }
 fn plan(ui: &mut Ui, r: Rect, p: &Plan) {

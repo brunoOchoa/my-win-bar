@@ -174,7 +174,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
         What::Welcome(_) => welcome::SIZE,
-        What::Note(..) => smooth_core::stack::CARD,
+        What::Note(id, _) => (smooth_core::stack::CARD.0, card_height(st, *id)),
     }
 }
 
@@ -236,6 +236,36 @@ pub fn draw(ui: &mut Ui, w: &What) {
     }
 }
 
+/// What the card of a session asks to be allowed.
+fn asks(st: &State, id: u32) -> Option<&smooth_core::claude::Ask> {
+    st.stack.sessions.get(&id)?.ask.as_ref()
+}
+pub fn card_height(st: &State, id: u32) -> f32 {
+    smooth_core::stack::CARD.1 + asks(st, id).map_or(0.0, ask_height)
+}
+const ASK_LINE: f32 = 16.5;
+pub fn ask_height(a: &smooth_core::claude::Ask) -> f32 {
+    a.lines() as f32 * ASK_LINE + 12.0 + 8.0 + 30.0 + 10.0
+}
+/// What a session wants to do, and yes or no. Where not all of it can be seen there is no yes: `open` shows it.
+pub fn ask(ui: &mut Ui, mut r: smooth_core::Rect, a: &smooth_core::claude::Ask, open: Act) {
+    use crate::ui::Kind;
+    use smooth_core::i18n::tr;
+    r.cut_bottom(10.0);
+    let row = r.cut_bottom(30.0);
+    r.cut_bottom(8.0);
+    ui.p.fill(r, 10.0, ui.c.well);
+    let q = r.inset(10.0, 6.0);
+    let all = ui.p.height(&a.what, 12.0, 400, q.w) <= q.h + 1.0;
+    ui.para(&a.what, q, 12.0, ui.c.text);
+    let b = row.columns(2, 8.0);
+    ui.button(b[0], None, tr("Deny"), Kind::Normal, Act::ClaudeAnswer(a.key.clone(), false));
+    if all {
+        ui.button(b[1], None, tr("Allow"), Kind::Primary, Act::ClaudeAnswer(a.key.clone(), true));
+    } else {
+        ui.button(b[1], None, tr("Open"), Kind::Normal, open);
+    }
+}
 /// A card on the stack.
 fn note(ui: &mut Ui, id: u32, front: bool) {
     use crate::ui::g;
@@ -249,15 +279,20 @@ fn note(ui: &mut Ui, id: u32, front: bool) {
     if !front {
         return;
     }
-    let mut r = a.inset(14.0, 0.0);
+    let mut r = rect(a.x, a.y, a.w, smooth_core::stack::CARD.1).inset(14.0, 0.0);
     ui.sender(n, r.cut_left(34.0).center(34.0, 34.0));
     r.cut_left(12.0);
     let close = r.cut_right(28.0).center(28.0, 28.0);
     r.cut_right(6.0);
-    let body = n.body.replace('\n', " · ");
+    let wants = asks(st, id);
+    let body = wants.map_or_else(|| n.body.replace('\n', " · "), |w| format!("{} · {}", bar::doing(smooth_core::agents::Phase::Approval), w.tool));
     ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
     ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
     ui.icon_button(close, g::CLOSE, tr("Dismiss"), Act::CardDismiss(id));
+    if let Some(w) = wants {
+        let top = smooth_core::stack::CARD.1;
+        ask(ui, rect(a.x + 14.0, a.y + top - 2.0, a.w - 28.0, a.h - top + 2.0), w, Act::CardOpen(id));
+    }
 }
 
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.

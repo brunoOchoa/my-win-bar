@@ -99,6 +99,34 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.alerts.claude = Agents::All;
             return Some(vec![]);
         }
+        "ask" | "ask-long" | "ask-panel" => {
+            let what = if name == "ask-long" { "cargo test --workspace --all-features ".repeat(9) } else { "npm run build -- --out pier\ngit push origin harbour-lights".into() };
+            let ask = Some(smooth_core::claude::Ask { key: "1".into(), tool: "Bash".into(), what, most: 1 });
+            let s = &mut st.sessions[0];
+            (s.ask, s.phase) = (ask.clone(), Phase::Approval);
+            if name == "ask-panel" {
+                What::Widget(Island::Ai)
+            } else {
+                let mut note = st.notes[0].clone();
+                (note.id, note.title, note.aumid) = (0, "Colours of the pier".into(), String::new());
+                let news = smooth_core::claude::News {
+                    session: "a".into(),
+                    phase: Phase::Approval,
+                    project: String::new(),
+                    text: String::new(),
+                    name: String::new(),
+                    pids: vec![],
+                    host: String::new(),
+                    transcript: String::new(),
+                    ask,
+                    model: String::new(),
+                    window: 0,
+                };
+                let id = st.stack.put(note, Instant::now() + Duration::from_secs(60));
+                st.stack.sessions.insert(id, news);
+                What::Note(id, true)
+            }
+        }
         "home" => What::Home,
         "month" => {
             st.month = true;
@@ -703,6 +731,8 @@ fn demo(skin: Skin, wall: Option<&str>, accent: Option<Color>) -> State {
         phase,
         text: text.into(),
         since: utc - ago,
+        ask: None,
+        context: Some((ago as u64 * 97 + 31_000, if ago > 5000 { 0 } else { 1_000_000 })),
     };
     st.sessions = vec![
         session("a", "Colours of the pier", Phase::Question, "Which blue should the railing have?", 40),

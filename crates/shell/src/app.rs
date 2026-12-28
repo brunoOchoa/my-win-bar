@@ -266,6 +266,9 @@ impl App {
         st.screen = store::load(&file("screen.json"));
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
+        if st.cfg.alerts.claude != Agents::Off {
+            crate::install::claude_renew();
+        }
         st.claude_hooked = crate::install::claude_hooked();
         // What nobody was there to hear.
         let _ = std::fs::remove_dir_all(crate::jobs::claude_news());
@@ -300,7 +303,7 @@ impl App {
             used_up: HashMap::new(),
             agents_at: None,
             asked: HashMap::new(),
-            heard: Default::default(),
+            heard: jobs::Heard { windows: store::load(&jobs::claude_models()), ..Default::default() },
             hover: None,
             pointer: None,
             last: (0, 0),
@@ -695,6 +698,7 @@ impl App {
                 }
             }
             Tick::Sessions => {
+                self.settled(&[]);
                 jobs::look_for_sessions(&self.link, &self.heard);
             }
             Tick::Limits => {
@@ -1138,13 +1142,20 @@ impl App {
                 st.github = v;
                 self.dirty |= topic::GITHUB;
             }
-            Msg::Sessions(now) => {
+            Msg::Sessions(now, over) => {
+                if !over.is_empty() {
+                    self.settled(&over);
+                    // What has just been found out does not know that yet.
+                    self.after(Tick::Sessions, 0);
+                    return;
+                }
                 if now != st.sessions {
                     st.sessions = now;
                     self.dirty |= topic::LIMITS;
                 }
                 // Its hooks tell when one begins to wait, but not when it has been allowed to go on.
-                let waits = st.claude_waits().next().is_some() && st.cfg.bar.order.contains(&Island::Ai);
+                let asks = self.heard.said.values().any(|n| n.0.ask.is_some());
+                let waits = asks || st.claude_waits().next().is_some() && st.cfg.bar.order.contains(&Island::Ai);
                 if waits || self.panel() == Some(&What::Widget(Island::Ai)) {
                     self.after(Tick::Sessions, 2000);
                 }
@@ -1773,7 +1784,7 @@ impl App {
                 self.after(Tick::Limits, 0);
                 // Right away, so that the panel has its size from the start.
                 self.st.sessions = jobs::sessions(&self.heard);
-                self.heard.retain(|id, _| self.st.sessions.iter().any(|s| s.id == *id));
+                self.heard.said.retain(|id, _| self.st.sessions.iter().any(|s| s.id == *id));
                 self.after(Tick::Sessions, 2000);
             }
             What::Widget(Island::ScreenTime) => {
@@ -2074,19 +2085,23 @@ impl App {
     }
     fn session(&mut self, n: smooth_core::claude::News) {
         self.dirty |= topic::NOTES;
+        if n.window > 0 && !n.model.is_empty() && self.heard.windows.insert(n.model.clone(), n.window) != Some(n.window) {
+            let _ = store::save(&jobs::claude_models(), &self.heard.windows);
+        }
         // It asks and a moment later says that it waits for permission: that is the same thing.
-        if n.phase == Phase::Approval && self.asked.get(&n.session).is_some_and(|t| t.elapsed() < Duration::from_secs(15)) {
+        if n.phase == Phase::Approval && n.ask.is_none() && self.asked.get(&n.session).is_some_and(|t| t.elapsed() < Duration::from_secs(15)) {
             return;
         }
         self.asked.retain(|s, t| *s != n.session && t.elapsed() < Duration::from_secs(15));
         if n.phase.waits() {
             self.asked.insert(n.session.clone(), Instant::now());
         }
-        self.heard.insert(n.session.clone(), (n.clone(), util::now()));
+        self.heard.said.insert(n.session.clone(), (n.clone(), util::now()));
         // Whatever it said before is over.
         self.st.stack.forget(&n.session);
         let looking = self.window_of(&n.pids).is_some_and(|h| h == wins::foreground());
         if !n.phase.wanted(self.st.cfg.alerts.claude) || looking || self.quiet() || !self.st.cfg.alerts.in_pill {
+            self.let_be(&n);
             return;
         }
         // The folder is the title already when nobody has given it a name.
@@ -2107,6 +2122,44 @@ impl App {
         crate::uia::announce(self, &format!("{} {}", note.title, note.body));
         let card = self.stack(note, secs);
         self.st.stack.sessions.insert(card, n);
+    }
+    /// Nobody will answer from here, so a terminal need not wait. The Claude app asks anyway.
+    pub fn let_be(&self, n: &smooth_core::claude::News) {
+        if let Some(a) = n.ask.as_ref().filter(|_| n.host.is_empty() || self.st.cfg.alerts.claude == Agents::Off) {
+            util::answer(&a.key, None);
+        }
+    }
+    /// Questions nobody waits for any more: they were answered elsewhere, or that took too long.
+    fn settled(&mut self, over: &[String]) {
+        for (n, at) in self.heard.said.values_mut() {
+            let Some(a) = n.ask.take_if(|a| over.contains(&a.key) || !util::asked(&a.key)) else { continue };
+            util::answer(&a.key, None);
+            if over.contains(&a.key) || util::now() < *at + a.most as i64 - 1 {
+                n.phase = Phase::Working;
+            }
+            self.st.stack.forget(&n.session);
+            self.dirty |= topic::NOTES | topic::LIMITS;
+        }
+    }
+    /// Tell a session whether it may.
+    pub fn answer(&mut self, key: &str, yes: bool, at: crate::acts::At) {
+        let asks = |n: &smooth_core::claude::News| n.ask.as_ref().is_some_and(|a| a.key == key);
+        let Some(n) = self.heard.said.values().map(|n| &n.0).find(|n| asks(n)).cloned() else { return };
+        // A click that was meant for something else, just before this came.
+        if self.asked.get(&n.session).is_some_and(|t| t.elapsed() < Duration::from_millis(700)) {
+            return;
+        }
+        let heard = util::answer(key, Some(yes));
+        self.st.stack.forget(&n.session);
+        self.dirty |= topic::NOTES | topic::LIMITS;
+        if let Some((n, _)) = self.heard.said.get_mut(&n.session) {
+            (n.ask, n.phase) = (None, Phase::Working);
+        }
+        self.after(Tick::Sessions, 0);
+        if !heard {
+            // Too late for an answer from here.
+            self.go_to(&n.host, &n.pids, at);
+        }
     }
     /// The window a session of Claude Code is in: that of the nearest program that has one.
     pub fn window_of(&self, pids: &[u32]) -> Option<isize> {

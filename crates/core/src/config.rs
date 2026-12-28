@@ -427,7 +427,7 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self { t3: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Used, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
     }
 }
 impl Ai {
@@ -592,9 +592,9 @@ mod tests {
         assert_eq!(Config::parse("not toml ["), Config::default());
     }
     #[test]
-    fn limits_count_down_unless_told_otherwise() {
+    fn limits_count_up_unless_told_otherwise() {
         let ai = |s: &str| Config::parse(s).ai;
-        assert_eq!((ai("").shown(0.25), ai("[ai]\ncount = \"used\"\n").shown(0.25)), (0.75, 0.25));
+        assert_eq!((ai("").shown(0.25), ai("[ai]\ncount = \"left\"\n").shown(0.25)), (0.25, 0.75));
     }
     #[test]
     fn a_broken_file_is_kept() {

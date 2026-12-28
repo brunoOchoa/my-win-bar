@@ -12,6 +12,7 @@ use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use smooth_platform::util::{data_dir, hwnd, thread, to_local};
 use smooth_platform::Post;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -22,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 /// Everything that arrives from other threads.
 pub enum Msg {
-    Sessions(Vec<smooth_core::claude::Session>),
+    Sessions(Vec<smooth_core::claude::Session>, Vec<String>),
     Key(os::keys::Key),
     Track(Option<os::media::Track>),
     Players(Vec<os::media::Player>),
@@ -383,7 +384,43 @@ fn age(p: &std::path::Path) -> Option<i64> {
     Some(p.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64)
 }
 /// What each session of Claude Code said last, and when.
-pub type Heard = std::collections::HashMap<String, (smooth_core::claude::News, i64)>;
+#[derive(Clone, Default)]
+pub struct Heard {
+    pub said: HashMap<String, (smooth_core::claude::News, i64)>,
+    /// How many tokens each model can keep in mind.
+    pub windows: HashMap<String, u64>,
+}
+pub fn claude_models() -> PathBuf {
+    data_dir().join("claude-models.json")
+}
+/// Where a conversation is, when it was last written to, and what the end of it says about the context.
+type Read = (PathBuf, i64, Option<(String, u64)>);
+/// Read again only what has changed.
+fn conversation(id: &str, told: &str) -> Option<Read> {
+    static SEEN: std::sync::Mutex<Option<HashMap<String, Read>>> = std::sync::Mutex::new(None);
+    let mut seen = SEEN.lock().ok()?;
+    let seen = seen.get_or_insert_default();
+    let known = seen.get(id).filter(|r| r.0.is_file());
+    let path = known.map(|r| r.0.clone()).or_else(|| Some(PathBuf::from(told)).filter(|p| p.is_file())).or_else(|| crate::install::claude_conversation(id))?;
+    let written = age(&path)?;
+    if let Some(r) = known.filter(|r| r.1 == written) {
+        return Some(r.clone());
+    }
+    // An answer with a picture before it may be far from the end.
+    let context = [1 << 18, 1 << 23].iter().find_map(|n| smooth_core::claude::context(&tail(&path, *n)?));
+    let r = (path, written, context);
+    seen.insert(id.into(), r.clone());
+    Some(r)
+}
+fn tail(p: &std::path::Path, most: u64) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(p).ok()?;
+    let from = f.metadata().ok()?.len().saturating_sub(most);
+    f.seek(SeekFrom::Start(from)).ok()?;
+    let mut b = vec![];
+    f.take(most).read_to_end(&mut b).ok()?;
+    Some(String::from_utf8_lossy(&b).into_owned())
+}
 /// The sessions of Claude Code that are open now.
 pub fn sessions(heard: &Heard) -> Vec<smooth_core::claude::Session> {
     let mut all = crate::install::claude_sessions();
@@ -396,16 +433,31 @@ pub fn sessions(heard: &Heard) -> Vec<smooth_core::claude::Session> {
     all.retain(|s| runs(s.pid));
     for s in &mut all {
         s.pids.extend(os::util::ancestors(&running, s.pid));
-        if let Some((n, at)) = heard.get(&s.id) {
-            s.told(n, *at, age(n.transcript.as_ref()).unwrap_or(0));
+        let said = heard.said.get(&s.id);
+        let file = conversation(&s.id, said.map_or("", |n| &n.0.transcript));
+        if let Some((n, at)) = said {
+            s.told(n, *at, file.as_ref().map_or(0, |f| f.1));
         }
+        s.context = file.and_then(|f| f.2).map(|(model, n)| (n, heard.windows.get(&model).copied().filter(|w| *w >= n).unwrap_or(0)));
     }
     smooth_core::claude::order(&mut all);
     all
 }
+/// The keys of the questions that have been answered elsewhere.
+fn answered(heard: &Heard) -> Vec<String> {
+    let over = |n: &smooth_core::claude::News, at: i64| {
+        let (ask, path) = (n.ask.as_ref()?, std::path::Path::new(&n.transcript));
+        let known = age(path)? >= at - 1 && smooth_core::claude::settled(&tail(path, 1 << 20)?, ask, at);
+        known.then(|| ask.key.clone())
+    };
+    heard.said.values().filter_map(|(n, at)| over(n, *at)).collect()
+}
 pub fn look_for_sessions(link: &Link, heard: &Heard) {
     let (link, heard) = (link.clone(), heard.clone());
-    thread("sessions", move || link.send(Msg::Sessions(sessions(&heard))));
+    thread("sessions", move || {
+        let over = answered(&heard);
+        link.send(Msg::Sessions(sessions(&heard), over));
+    });
 }
 /// What the search for limits came upon.
 #[derive(Clone, Debug, Default, PartialEq)]

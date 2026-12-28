@@ -40,7 +40,11 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
 - Teclas simuladas não abrem o nosso Alt+Tab (o gancho as ignora de propósito); para ver na tela, use o teclado.
 - No modo de teste (`--try`), o Alt+Tab também é nosso; as outras teclas continuam do Windows.
 - Avisos do Claude Code: ele chama `smooth.exe --claude-hook --home <pasta>` (hooks em `~/.claude/settings.json`), que deixa um arquivo em
-  `claude-news` e chama a barra com `Call::News`. O hook nunca responde nada, então não muda o que a sessão decide.
+  `claude-news` e chama a barra com `Call::News`. Só o `PermissionRequest` responde, e só quando
+  alguém clica em Permitir ou Negar; sem clique, fica calado e vale a pergunta do próprio Claude, que aparece ao mesmo tempo.
+- O hook do pedido **continua vivo** quando a resposta vem do aplicativo Claude. Quem mostra que ela veio é a conversa (`claude::settled`,
+  linhas `call-started` e `tool_result`, formato não documentado). Comando que não cabe inteiro no cartão não ganha o botão Permitir.
+- Contexto da sessão: os tokens da última resposta, lidos do fim da conversa; o tamanho da janela vem dos hooks e fica em `claude-models.json`.
 - Sessões abertas: lidas de `~/.claude/sessions/*.json`, a cada 2 s e só com o painel de IA aberto
   ou enquanto uma espera o usuário (`claude_waits`): aí a parte de IA da barra fica da cor de aviso. O clique usa `claude://code/continue?session=local_…`,
   endereço do aplicativo Claude que não está na documentação: pode mudar.

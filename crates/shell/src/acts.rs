@@ -438,6 +438,7 @@ impl App {
                 }
                 self.dirty |= topic::VIEW;
             }
+            Act::ClaudeAnswer(key, yes) => self.answer(&key, yes, at),
             Act::ClaudeGo(id) => {
                 if let Some(s) = self.st.sessions.iter().find(|s| s.id == id).cloned() {
                     self.go_to(&s.host, &s.pids, at);
@@ -503,7 +504,7 @@ impl App {
     }
     /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.
     /// Bring up a session of Claude Code: the conversation itself in the Claude app, or else the window it is in.
-    fn go_to(&mut self, host: &str, pids: &[u32], at: At) -> bool {
+    pub fn go_to(&mut self, host: &str, pids: &[u32], at: At) -> bool {
         if let Some(l) = smooth_core::claude::link(host) {
             wins::let_forward();
             self.act(Act::Url(l), at);
@@ -543,6 +544,9 @@ impl App {
     /// Take a card off the stack, and its message out of the list.
     pub fn drop_card(&mut self, card: u32) {
         let Some(id) = self.st.stack.card(card).map(|n| n.id) else { return };
+        if let Some(n) = self.st.stack.sessions.get(&card).cloned() {
+            self.let_be(&n);
+        }
         self.st.stack.cards.retain(|c| c.0 != card);
         self.st.stack.keep(|_| true);
         self.dismiss(id);

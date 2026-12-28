@@ -256,6 +256,11 @@ pub fn claude_unhook() -> Result<(), String> {
     }
     write_settings(now)
 }
+/// The file a session is written to.
+pub fn claude_conversation(id: &str) -> Option<PathBuf> {
+    let name = format!("{id}.jsonl");
+    std::fs::read_dir(claude_settings().with_file_name("projects")).ok()?.flatten().map(|d| d.path().join(&name)).find(|p| p.is_file())
+}
 /// The sessions Claude Code has notes of. Those that ended badly are among them.
 pub fn claude_sessions() -> Vec<claude::Session> {
     let notes = std::fs::read_dir(claude_settings().with_file_name("sessions")).into_iter().flatten().flatten().map(|e| e.path());
@@ -277,8 +282,30 @@ pub fn claude_told() {
     n.pids = util::ancestors(&util::processes(), std::process::id());
     let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let file = crate::jobs::claude_news().join(format!("{at:024}-{}.json", std::process::id()));
-    if write_atomic(&file, n.to_json().as_bytes()).is_err() || call(Call::News).is_none() {
+    let mut question = None;
+    let mut most = 0;
+    if let Some(ask) = &mut n.ask {
+        if n.host.is_empty() {
+            ask.most = claude::SHORT;
+        }
+        most = ask.most;
+        ask.key = format!("{}-{at}", std::process::id());
+        question = util::Question::new(&ask.key);
+    }
+    let told = write_atomic(&file, n.to_json().as_bytes()).is_ok().then(|| call(Call::News)).flatten();
+    let Some(pid) = told else {
         let _ = std::fs::remove_file(file);
+        return;
+    };
+    if let Some(yes) = question.and_then(|q| q.wait(pid, Duration::from_secs(most))) {
+        println!("{}", claude::answer(yes));
+    }
+}
+/// Hooks from before there were as many as now get the new ones: they were asked for once.
+pub fn claude_renew() {
+    let old = read_settings().is_ok_and(|m| claude::known(&m, told_home().as_deref()));
+    if old && !claude_hooked() {
+        let _ = claude_hook();
     }
 }
 /// Called only when the user asks for it.

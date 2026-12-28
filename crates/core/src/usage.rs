@@ -131,7 +131,7 @@ fn length(minutes: Option<f64>) -> i64 {
     secs(minutes.unwrap_or(0.0) * 60.0)
 }
 /// A moment as Unix seconds, or written out: `2026-12-26T17:50:51.000Z`.
-fn moment(v: &Value) -> Option<i64> {
+pub(crate) fn moment(v: &Value) -> Option<i64> {
     if let Some(n) = v.as_f64() {
         // Some count in thousandths.
         return Some(secs(if n > 1e11 { n / 1000.0 } else { n }));
@@ -354,8 +354,8 @@ mod tests {
         let plan = newest_codex(&[(130, line), (119, fresh)], Some(100), read).unwrap();
         assert_eq!(plan.seen, 115);
         let ai = Ai::default();
-        let left = |which| (ai.shown(plan.main(which, 120).unwrap().used / 100.0) * 100.0).round() as i32;
-        assert_eq!((left(Number::Session), left(Number::Week)), (47, 92));
+        let used = |which| (ai.shown(plan.main(which, 120).unwrap().used / 100.0) * 100.0).round() as i32;
+        assert_eq!((used(Number::Session), used(Number::Week)), (53, 8));
     }
     #[test]
     fn unrelated_session_events_are_not_usage_readings() {

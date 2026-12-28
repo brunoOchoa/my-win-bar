@@ -239,6 +239,8 @@ pub enum Act {
     ClaudeNews(smooth_core::config::Agents),
     /// Go to one of its sessions.
     ClaudeGo(String),
+    /// Let it do what it asks for, or not: the key of the question.
+    ClaudeAnswer(String, bool),
     /// Ask for a new version now.
     LookForUpdate,
     Update,

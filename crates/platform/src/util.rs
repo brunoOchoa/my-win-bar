@@ -45,6 +45,47 @@ pub fn data_dir() -> PathBuf {
     base.join(smooth_core::APP)
 }
 
+/// Of several, the first in this order counts: no comes before yes. The last one leaves it to Claude Code.
+const ANSWERS: [&str; 3] = ["deny", "allow", "none"];
+fn answer_name(key: &str, which: &str) -> HSTRING {
+    HSTRING::from(format!("Local\\SmoothAsk-{key}-{which}"))
+}
+/// A question to the running copy, with its answers to wait for.
+pub struct Question([HANDLE; 3]);
+impl Question {
+    /// Before anybody can know the key.
+    pub fn new(key: &str) -> Option<Question> {
+        let e = |w| unsafe { CreateEventW(None, true, false, &answer_name(key, w)).ok() };
+        Some(Question([e(ANSWERS[0])?, e(ANSWERS[1])?, e(ANSWERS[2])?]))
+    }
+    /// Until there is one, the copy with that process ends, or it has taken too long.
+    pub fn wait(&self, pid: u32, most: std::time::Duration) -> Option<bool> {
+        unsafe {
+            let p = OpenProcess(PROCESS_SYNCHRONIZE, false, pid).ok()?;
+            let r = WaitForMultipleObjects(&[self.0[0], self.0[1], self.0[2], p], false, most.as_millis() as u32);
+            let _ = CloseHandle(p);
+            match r.0 {
+                0 => Some(false),
+                1 => Some(true),
+                _ => None,
+            }
+        }
+    }
+}
+/// Whether somebody still waits for the answer.
+pub fn asked(key: &str) -> bool {
+    let e = unsafe { OpenEventW(EVENT_MODIFY_STATE, false, &answer_name(key, ANSWERS[0])) };
+    e.is_ok_and(|e| unsafe { CloseHandle(e) }.is_ok())
+}
+/// Whether somebody still waited for it. `None`: there will be no answer from here.
+pub fn answer(key: &str, yes: Option<bool>) -> bool {
+    unsafe {
+        let Ok(e) = OpenEventW(EVENT_MODIFY_STATE, false, &answer_name(key, ANSWERS[yes.map_or(2, usize::from)])) else { return false };
+        let done = SetEvent(e).is_ok();
+        let _ = CloseHandle(e);
+        done
+    }
+}
 /// All programs that run: which one started them, and the name of the file.
 pub fn processes() -> std::collections::HashMap<u32, (u32, String)> {
     use windows::Win32::System::Diagnostics::ToolHelp::*;

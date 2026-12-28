@@ -38,5 +38,7 @@ Feche e abra o Terminal. Baixe o repositório com `git clone`, abra a pasta no C
    Prontos: os limites (`usage::claude` e `claude_app`; a linha de status só roda no Claude Code do terminal) e os **avisos das sessões** na pilha
    (`core::claude`, `claude_hook` e `claude_told` em `install.rs`, `session` em `app.rs`), ligados em Ajustes > Avisos > Claude Code.
    Pronta também a **lista das sessões abertas**, no painel dos limites de IA (`sessions` em `views/widgets.rs` e `jobs.rs`, `Session` em `core::claude`).
-   Faltam as interações, como responder e permitir pela barra.
+   Prontos também **permitir e negar** no cartão e no painel (`answer` em `app.rs`, `Question` em `platform::util`) e o **uso de contexto** de cada
+   sessão. Os limites mostram o quanto já foi usado. Faltam: responder perguntas pela barra e conferir o pedido em uma sessão de terminal
+   (lá o hook espera só 45 s, porque não se sabe se a pergunta aparece enquanto ele espera).
 7. Nome próprio, ícone e atualizações pelo nosso repositório.
