@@ -438,6 +438,13 @@ impl App {
                 }
                 self.dirty |= topic::VIEW;
             }
+            Act::FreeMemory => {
+                if self.st.freed != Some(Err(())) {
+                    self.st.freed = Some(Err(()));
+                    self.dirty |= topic::STATS;
+                    jobs::free_up(&self.link);
+                }
+            }
             Act::ClaudeAnswer(key, yes) => self.answer(&key, yes, at),
             Act::ClaudeGo(id) => {
                 if let Some(s) = self.st.sessions.iter().find(|s| s.id == id).cloned() {

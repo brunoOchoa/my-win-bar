@@ -11,6 +11,7 @@ use windows::Win32::System::ProcessStatus::*;
 use windows::Win32::System::SystemInformation::*;
 use windows::Win32::System::Threading::*;
 use windows::Win32::System::IO::DeviceIoControl;
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Disk {
@@ -162,6 +163,38 @@ impl Sampler {
     }
 }
 
+fn available() -> u64 {
+    let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    let _ = unsafe { GlobalMemoryStatusEx(&mut m) };
+    m.ullAvailPhys
+}
+/// Have the programs hand back the memory they hold but do not use right now, and say how much more there is after. They get back what
+/// they need when they need it. The one in front is left alone, so that it does not stutter; so are those of other users and of Windows.
+pub fn free_up() -> u64 {
+    let before = available();
+    unsafe {
+        let mut front = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut front));
+        let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return 0 };
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(s, &mut e).is_ok();
+        while more {
+            let pid = e.th32ProcessID;
+            if pid > 4 && pid != front {
+                if let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA, false, pid) {
+                    let _ = EmptyWorkingSet(p);
+                    let _ = CloseHandle(p);
+                }
+            }
+            more = Process32NextW(s, &mut e).is_ok();
+        }
+        let _ = CloseHandle(s);
+    }
+    // What was changed counts as free only once Windows has put it away.
+    std::thread::sleep(Duration::from_millis(1500));
+    available().saturating_sub(before)
+}
+
 fn process_cpu(old: Option<(u64, u64)>, created: u64, used: u64, dt: u64) -> f32 {
     match old {
         // Ignore a reused PID so a new process does not inherit an old one's CPU delta.
@@ -235,6 +268,12 @@ pub fn disks() -> Vec<Disk> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// By hand: it touches every program of the user.
+    #[test]
+    #[ignore]
+    fn memory_can_be_freed() {
+        println!("{} MB before, {} MB more", available() >> 20, free_up() >> 20);
+    }
     #[test]
     fn activity_is_the_time_not_idle() {
         assert_eq!(busy((0, 0), (75, 100)), 0.25);

@@ -1047,6 +1047,12 @@ impl App {
                 }
                 self.dirty |= topic::STATS;
             }
+            Msg::Freed(n) => {
+                st.freed = Some(Ok(n));
+                crate::uia::announce(self, &crate::views::widgets::freed(n));
+                self.later(Tick::Stats, 0);
+                self.dirty |= topic::STATS;
+            }
             Msg::Copied(c) => self.copied(c),
             Msg::Dragged => self.drag_on(),
             Msg::Taken(yes) => self.taken(yes),
@@ -1793,6 +1799,8 @@ impl App {
             }
             What::Widget(Island::Memory | Island::Cpu | Island::Disk | Island::Network) => {
                 self.st.top.clear();
+                // One that is under way still has something to say.
+                self.st.freed = self.st.freed.filter(|f| f.is_err());
                 self.later(Tick::Stats, 0);
             }
             What::Settings(_) => {

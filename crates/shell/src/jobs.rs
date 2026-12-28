@@ -23,6 +23,8 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 /// Everything that arrives from other threads.
 pub enum Msg {
+    /// So many bytes of memory have become free.
+    Freed(u64),
     Sessions(Vec<smooth_core::claude::Session>, Vec<String>),
     Key(os::keys::Key),
     Track(Option<os::media::Track>),
@@ -225,6 +227,11 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
         }
     });
     tx
+}
+
+pub fn free_up(link: &Link) {
+    let link = link.clone();
+    thread("memory", move || link.send(Msg::Freed(os::stats::free_up())));
 }
 
 static APPS: AtomicU64 = AtomicU64::new(0);

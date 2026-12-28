@@ -101,6 +101,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.alerts.claude = Agents::All;
             return Some(vec![]);
         }
+        "freed" => {
+            st.freed = Some(Ok(1_900_000_000));
+            What::Widget(Island::Memory)
+        }
         "ask" | "ask-long" | "ask-panel" => {
             let what = if name == "ask-long" { "cargo test --workspace --all-features ".repeat(9) } else { "npm run build -- --out pier\ngit push origin harbour-lights".into() };
             let ask = Some(smooth_core::claude::Ask { key: "1".into(), tool: "Bash".into(), what, most: 1 });

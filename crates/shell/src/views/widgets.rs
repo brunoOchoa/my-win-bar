@@ -29,7 +29,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
         }
         What::Widget(i) => match i {
-            Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
+            Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0 + if *i == Island::Memory { 44.0 } else { 0.0 }),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() && st.sessions.is_empty() { 210.0 } else { plans_height(st) + sessions_height(st) - 10.0 }).min(max).min(620.0)),
@@ -46,6 +46,14 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     }
 }
 
+/// What came of freeing memory. A little comes and goes all the time.
+pub fn freed(n: u64) -> String {
+    if n < 50 << 20 {
+        tr("Nothing to free").into()
+    } else {
+        tr("{} freed").replace("{}", &bytes(n))
+    }
+}
 fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
     let mut h = a.cut_top(24.0);
     a.cut_top(6.0);
@@ -75,7 +83,15 @@ pub fn draw(ui: &mut Ui, w: &What) {
             let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
             title(ui, &mut a, tr("Memory"), &format!("{} / {}", bytes(s.mem_used), bytes(s.mem_total)));
             big(ui, &mut a, v, tr("in use"));
+            let r = a.cut_bottom(34.0);
             top(ui, a, true);
+            match st.freed {
+                Some(Err(())) => ui.center(tr("Freeing memory…"), r, 13.0, 600, c.dim),
+                f => {
+                    let said = f.and_then(|f| f.ok()).map(freed);
+                    ui.button(r, None, said.as_deref().unwrap_or(tr("Free up memory")), if said.is_some() { Kind::Normal } else { Kind::Primary }, Act::FreeMemory);
+                }
+            }
         }
         Island::Cpu => {
             title(ui, &mut a, tr("Processor"), "");
