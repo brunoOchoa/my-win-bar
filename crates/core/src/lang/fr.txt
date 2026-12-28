@@ -637,3 +637,5 @@ Has a question = A une question
 Step {} of {} = Étape {} sur {}
 What Claude is doing = Ce que fait Claude
 Each step and how long it takes, while it works = Chaque étape et sa durée, pendant qu’il travaille
+Running {} = Exécute {}
+Ran {} = A exécuté {}

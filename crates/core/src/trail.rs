@@ -20,8 +20,10 @@ pub enum Deed {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Step {
     pub deed: Deed,
-    /// The files, by their names alone.
+    /// The files or programs, by their names alone.
     pub names: Vec<String>,
+    /// What Claude itself calls the last of its commands, if anything.
+    pub about: String,
     /// How many like it came in a row.
     pub n: usize,
     /// When it began and how long it took so far, in seconds.
@@ -62,7 +64,7 @@ pub struct Trail {
     pub steps: Vec<Step>,
     pub began: i64,
     /// Its own list of what there is to do.
-    pub plan: Vec<Part>,
+    pub plan: Vec<(Part, String)>,
     /// The last of them, and how many there have been.
     pub news: Option<News>,
     pub told: usize,
@@ -147,6 +149,10 @@ impl Trail {
             s.name(file);
         }
     }
+    /// What it is about, in the words of its own list.
+    pub fn task(&self) -> Option<&str> {
+        self.plan.iter().find(|p| p.0 == Part::Now).map(|p| p.1.as_str()).filter(|w| !w.is_empty())
+    }
     fn start(&mut self, id: &str, name: &str, input: &Value, at: i64) {
         // Both the call and its beginning are written down.
         if id.is_empty() || self.known.iter().any(|k| k == id) {
@@ -175,7 +181,7 @@ impl Trail {
             }
             None => {
                 self.count += 1;
-                self.steps.push(Step { deed, names: vec![], n: 1, at, end: None, failed: false, no: self.count });
+                self.steps.push(Step { deed, names: vec![], about: String::new(), n: 1, at, end: None, failed: false, no: self.count });
                 if self.steps.len() > MOST {
                     self.steps.remove(0);
                 }
@@ -183,6 +189,10 @@ impl Trail {
         }
         let s = self.steps.last_mut().expect("there is one now");
         s.name(file.clone());
+        s.about = match deed {
+            Deed::Run | Deed::Search | Deed::Helper => line(input.get("description").and_then(Value::as_str).unwrap_or("")),
+            _ => String::new(),
+        };
         self.going.push(Going { id: id.into(), no: s.no, job, file, begun: false });
     }
     fn finish(&mut self, b: &Value, at: i64) {
@@ -226,8 +236,8 @@ impl Trail {
     }
     /// Which of the things to do it is at, and how many there are.
     pub fn at(&self) -> Option<(usize, usize)> {
-        let now = self.plan.iter().position(|p| *p == Part::Now).map(|i| i + 1);
-        (!self.plan.is_empty()).then(|| (now.unwrap_or_else(|| self.plan.iter().filter(|p| **p == Part::Done).count().max(1)), self.plan.len()))
+        let now = self.plan.iter().position(|p| p.0 == Part::Now).map(|i| i + 1);
+        (!self.plan.is_empty()).then(|| (now.unwrap_or_else(|| self.plan.iter().filter(|p| p.0 == Part::Done).count().max(1)), self.plan.len()))
     }
 }
 impl Step {
@@ -248,13 +258,17 @@ impl Step {
     }
 }
 
+/// The first line of some words, not too long.
+fn line(text: &str) -> String {
+    text.lines().next().unwrap_or("").trim().chars().filter(|c| !c.is_control()).take(120).collect()
+}
 /// Keeps the list of things to do up to date. `true` when that is all this tool is for.
-fn plans(plan: &mut Vec<Part>, name: &str, input: &Value) -> bool {
+fn plans(plan: &mut Vec<(Part, String)>, name: &str, input: &Value) -> bool {
     let list = match name {
         "TodoWrite" => input.get("todos"),
         "mcp__ccd_turn__update_plan" => input.get("items"),
         "mcp__ccd_turn__wrap_up" => {
-            plan.fill(Part::Done);
+            plan.iter_mut().for_each(|p| p.0 = Part::Done);
             return true;
         }
         _ => return false,
@@ -265,19 +279,21 @@ fn plans(plan: &mut Vec<Part>, name: &str, input: &Value) -> bool {
             Some("in_progress") => Part::Now,
             _ => Part::Open,
         };
-        *plan = v.iter().map(part).collect();
+        // `activeForm` says it the way it is said while it goes on.
+        let what = |t: &Value| line(["activeForm", "content"].iter().find_map(|k| t.get(k)?.as_str()).unwrap_or(""));
+        *plan = v.iter().map(|t| (part(t), what(t))).collect();
     }
     if input.get("advance").and_then(Value::as_bool) == Some(true) {
-        if let Some(i) = plan.iter().position(|p| *p == Part::Now) {
-            plan[i] = Part::Done;
+        if let Some(i) = plan.iter().position(|p| p.0 == Part::Now) {
+            plan[i].0 = Part::Done;
         }
-        if let Some(p) = plan.iter_mut().find(|p| **p == Part::Open) {
-            *p = Part::Now;
+        if let Some(p) = plan.iter_mut().find(|p| p.0 == Part::Open) {
+            p.0 = Part::Now;
         }
     }
     let mut set = |v: &Value, to| {
         if let Some(p) = v.as_f64().and_then(|n| plan.get_mut((n as usize).checked_sub(1)?)) {
-            *p = to;
+            p.0 = to;
         }
     };
     input.get("done").and_then(Value::as_array).into_iter().flatten().for_each(|v| set(v, Part::Done));
@@ -329,7 +345,11 @@ fn job(name: &str, input: &Value) -> Option<(Job, String)> {
     let file = |k: &str| s(k).rsplit(['/', '\\']).next().unwrap_or("").to_string();
     let of = |deed| Some((Job { deed, good: false, bad: false }, String::new()));
     match name {
-        "Bash" | "PowerShell" | "mcp__terminal__run_in_terminal" => Some((shell(s("command")), String::new())),
+        "Bash" | "PowerShell" | "mcp__terminal__run_in_terminal" => {
+            let job = shell(s("command"));
+            let name = if job.deed == Deed::Run { program(s("command")) } else { String::new() };
+            Some((job, name))
+        }
         "Read" => Some((Job { deed: Deed::Read, good: false, bad: false }, file("file_path"))),
         "Edit" | "Write" | "MultiEdit" => Some((Job { deed: Deed::Edit, good: false, bad: false }, file("file_path"))),
         "NotebookEdit" => Some((Job { deed: Deed::Edit, good: false, bad: false }, file("notebook_path"))),
@@ -512,6 +532,29 @@ fn purpose(words: &[String]) -> Option<Deed> {
         _ => Some(Deed::Run),
     }
 }
+/// The program a script runs, or the script that program is given. Nothing else of the command.
+fn program(script: &str) -> String {
+    let all = commands(script);
+    let Some((words, _)) = all.iter().rev().find(|c| purpose(&c.0) == Some(Deed::Run)) else { return String::new() };
+    let set = |w: &&String| w.contains('=') || matches!(w.as_str(), "do" | "then" | "else" | "if" | "while" | "until" | "time" | "sudo" | "env" | "nohup" | "!" | "{" | "npx" | "bunx" | "exec" | "&");
+    let mut words = words.iter().skip_while(set);
+    let base = |w: &String| w.rsplit(['/', '\\']).next().unwrap_or("").to_string();
+    let mut name = words.next().map(base).unwrap_or_default();
+    if name == "timeout" {
+        name = words.nth(1).map(base).unwrap_or_default();
+    }
+    let name = name.trim_end_matches(".exe").to_string();
+    let runs = ["bash", "sh", "python", "python3", "py", "node", "deno", "ruby", "perl", "powershell", "pwsh"].contains(&name.as_str());
+    let file = |w: &&String| [".sh", ".py", ".js", ".mjs", ".ts", ".rb", ".pl", ".ps1"].iter().any(|e| w.ends_with(e));
+    let name = words.find(file).filter(|_| runs).map(base).unwrap_or(name);
+    // Something that is only known when it runs has no name yet.
+    let plain = name.len() <= 40 && name.chars().all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'));
+    if plain {
+        name
+    } else {
+        String::new()
+    }
+}
 /// What a script is for as a whole: the thing that matters most in it.
 fn shell(script: &str) -> Job {
     let all: Vec<_> = commands(script).into_iter().map(|(w, j)| (purpose(&w), j)).collect();
@@ -629,6 +672,18 @@ mod tests {
         assert_eq!(deed(""), Deed::Run);
     }
     #[test]
+    fn what_a_command_is_called() {
+        assert_eq!(program("cd x; timeout 580 gh run watch 1 > /dev/null; echo $?"), "gh");
+        assert_eq!(program("A=1 python $S/look.py secret"), "look.py");
+        assert_eq!(program("bash -c 'x y'"), "bash");
+        assert_eq!(program("\"$E\" --headless"), "");
+        assert_eq!(program("C:/x/smooth.exe --quit"), "smooth");
+        assert_eq!(program("ls"), "");
+        let mut t = Trail::default();
+        t.read(&call("a", "Bash", json!({"command": "gh run watch", "description": "Wait for the tests\nand"}), 1));
+        assert_eq!((t.steps[0].about.as_str(), t.steps[0].names.len()), ("Wait for the tests", 1));
+    }
+    #[test]
     fn only_what_is_certain_is_news() {
         let good = |s: &str, t: &str| shell(s).outcome(false, t);
         let bad = |s: &str| shell(s).outcome(true, "Exit code 1\nx");
@@ -649,15 +704,16 @@ mod tests {
     fn the_list_of_things_to_do() {
         let mut t = Trail::default();
         assert_eq!(t.at(), None);
-        let items = json!({"items": [{"status": "in_progress"}, {"status": "pending"}, {"status": "pending"}]});
+        let items = json!({"items": [{"status": "in_progress"}, {"status": "pending", "content": "Ask GitHub"}, {"status": "pending"}]});
         t.read(&call("a", "mcp__ccd_turn__update_plan", items, 1));
         assert_eq!((t.at(), t.steps.len()), (Some((1, 3)), 0));
         t.read(&call("b", "mcp__ccd_turn__update_plan", json!({"advance": true}), 2));
-        assert_eq!(t.plan, [Part::Done, Part::Now, Part::Open]);
+        assert_eq!(t.plan.iter().map(|p| p.0).collect::<Vec<_>>(), [Part::Done, Part::Now, Part::Open]);
+        assert_eq!(t.task(), Some("Ask GitHub"));
         t.read(&call("c", "mcp__ccd_turn__update_plan", json!({"done": [2, 9], "start": 3}), 3));
         assert_eq!(t.at(), Some((3, 3)));
         t.read(&call("d", "mcp__ccd_turn__wrap_up", json!({}), 4));
-        assert_eq!(t.plan, [Part::Done; 3]);
+        assert!(t.plan.iter().all(|p| p.0 == Part::Done) && t.task().is_none());
         t.read(&call("e", "TodoWrite", json!({"todos": [{"status": "completed"}, {"status": "in_progress"}]}), 5));
         assert_eq!(t.at(), Some((2, 2)));
     }

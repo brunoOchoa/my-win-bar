@@ -640,3 +640,5 @@ Has a question = Có câu hỏi
 Step {} of {} = Bước {} / {}
 What Claude is doing = Claude đang làm gì
 Each step and how long it takes, while it works = Từng bước và thời gian, khi đang làm việc
+Running {} = Đang chạy {}
+Ran {} = Đã chạy {}

@@ -420,7 +420,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
                 f.add(18.0, |ui, r| super::steps::icon(ui, r, &l));
                 f.gap(6.0);
-                f.add(super::steps::room(f.sh), |ui, r| super::steps::draw(ui, r, &l));
+                f.add(super::steps::ROOM, |ui, r| super::steps::draw(ui, r, &l));
                 f.gap(15.0);
                 return;
             }

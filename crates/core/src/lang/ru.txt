@@ -636,3 +636,5 @@ Has a question = Есть вопрос
 Step {} of {} = Шаг {} из {}
 What Claude is doing = Что делает Claude
 Each step and how long it takes, while it works = Каждый шаг и его время, пока он работает
+Running {} = Выполняет {}
+Ran {} = Выполнено: {}

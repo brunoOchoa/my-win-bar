@@ -639,3 +639,5 @@ Has a question = 有一個問題
 Step {} of {} = 第 {} 步，共 {} 步
 What Claude is doing = Claude 在做什麼
 Each step and how long it takes, while it works = 工作時顯示每一步及其用時
+Running {} = 正在執行 {}
+Ran {} = 已執行 {}

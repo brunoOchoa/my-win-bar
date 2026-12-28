@@ -637,3 +637,5 @@ Has a question = Kérdése van
 Step {} of {} = {}. lépés / {}
 What Claude is doing = Mit csinál Claude
 Each step and how long it takes, while it works = Minden lépés és az ideje, amíg dolgozik
+Running {} = Fut: {}
+Ran {} = Lefutott: {}

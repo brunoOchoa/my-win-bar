@@ -637,3 +637,5 @@ Has a question = Hat eine Frage
 Step {} of {} = Schritt {} von {}
 What Claude is doing = Was Claude gerade tut
 Each step and how long it takes, while it works = Jeder Schritt und seine Dauer, während er arbeitet
+Running {} = Führt {} aus
+Ran {} = {} ausgeführt

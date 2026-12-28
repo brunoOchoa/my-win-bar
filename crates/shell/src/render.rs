@@ -868,7 +868,7 @@ fn trail(utc: i64) -> smooth_core::trail::Trail {
     };
     let end = |id: usize, ago: i64| format!("{{\"type\":\"user\",\"timestamp\":{},\"message\":{{\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"{id}\",\"content\":\"\"}}]}}}}\n", utc - ago);
     let steps = [
-        ("TodoWrite", r#"{"todos":[{"status":"completed"},{"status":"completed"},{"status":"in_progress"},{"status":"pending"}]}"#, 400, 400),
+        ("TodoWrite", r#"{"todos":[{"status":"completed"},{"status":"completed"},{"status":"in_progress","content":"Paint the railing of the pier"},{"status":"pending"}]}"#, 400, 400),
         ("Grep", "{}", 380, 368),
         ("WebSearch", "{}", 360, 351),
         ("Read", r#"{"file_path":"/pier/railing.rs"}"#, 340, 333),

@@ -639,3 +639,5 @@ Has a question = 質問があります
 Step {} of {} = ステップ {} / {}
 What Claude is doing = Claude の作業内容
 Each step and how long it takes, while it works = 作業中の各ステップと所要時間
+Running {} = {} を実行中
+Ran {} = {} を実行しました

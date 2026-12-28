@@ -2,7 +2,6 @@
 
 use crate::state::*;
 use crate::ui::*;
-use smooth_compose::painter::Shared;
 use smooth_core::agents::Phase;
 use smooth_core::claude::Session;
 use smooth_core::color::{Color, Palette};
@@ -59,6 +58,10 @@ fn glyph(d: Deed) -> char {
     }
 }
 fn words(s: &Step, over: bool) -> String {
+    // Its own words say more than the name of a program.
+    if !s.about.is_empty() {
+        return s.about.clone();
+    }
     let t = match (s.deed, over) {
         (Deed::Search, false) => tr("Searching"),
         (Deed::Search, true) => tr("Searched"),
@@ -68,8 +71,10 @@ fn words(s: &Step, over: bool) -> String {
         (Deed::Edit, true) => tr("Edited {}"),
         (Deed::Web, false) => tr("Searching the web"),
         (Deed::Web, true) => tr("Searched the web"),
-        (Deed::Run, false) => tr("Running a command"),
-        (Deed::Run, true) => tr("Ran a command"),
+        (Deed::Run, false) if s.names.is_empty() => tr("Running a command"),
+        (Deed::Run, true) if s.names.is_empty() => tr("Ran a command"),
+        (Deed::Run, false) => tr("Running {}"),
+        (Deed::Run, true) => tr("Ran {}"),
         (Deed::Build, false) => tr("Building"),
         (Deed::Build, true) => tr("Built"),
         (Deed::Test, false) => tr("Testing"),
@@ -92,8 +97,15 @@ fn words(s: &Step, over: bool) -> String {
         _ => t.replace("{}", "").trim().into(),
     }
 }
-/// What a session at work is doing now.
+/// What a session at work is doing now: the thing on its list, if it keeps one, with the sign and the time of the step.
 fn doing(s: &Session, t: Option<&Trail>, now: i64) -> Line {
+    let l = step(s, t, now);
+    match t.and_then(Trail::task) {
+        Some(w) => Line { words: w.into(), ..l },
+        None => l,
+    }
+}
+fn step(s: &Session, t: Option<&Trail>, now: i64) -> Line {
     match t.map(|t| t.now(now)) {
         Some(Ok(step)) => Line::new(glyph(step.deed), &words(step, false), countdown(step.took(now)), Tone::Plain),
         Some(Err(since)) if since > 0 => Line::new(g::MORE, tr("Thinking"), countdown((now - since).max(0)), Tone::Plain),
@@ -138,10 +150,7 @@ pub fn line(st: &State) -> Option<Line> {
     Some(Line { others: all().count() - 1, ..doing(s, st.trails.get(&s.id), now) })
 }
 /// The place for the words and the time. It does not change from step to step, so that the bar stands still.
-pub fn room(sh: &Shared) -> f32 {
-    let w = [tr("Searching the web"), tr("Wants your permission"), tr("Running a command")].map(|t| sh.measure(t, 13.0, 600, None).0);
-    w.into_iter().fold(0.0, f32::max).ceil().clamp(110.0, 170.0) + 44.0
-}
+pub const ROOM: f32 = 250.0;
 pub fn draw(ui: &mut Ui, mut r: Rect, l: &Line) {
     let c = ui.c;
     let col = l.color(&c);
@@ -169,8 +178,10 @@ const ROW: f32 = 22.0;
 const SHOWN: usize = 5;
 /// The steps before the one that is shown anyway.
 fn before(s: &Session, t: &Trail) -> impl Iterator<Item = Step> {
-    let now = if s.phase == Phase::Working { t.now(now()).ok().cloned() } else { None };
-    t.steps.clone().into_iter().rev().filter(move |s| s.over() && Some(s) != now.as_ref()).take(SHOWN)
+    // With a list of its own, that is what the card says, and the step comes first here.
+    let now = if s.phase == Phase::Working && t.task().is_none() { t.now(now()).ok().cloned() } else { None };
+    let going = t.now(self::now()).ok().cloned();
+    t.steps.clone().into_iter().rev().filter(move |s| (s.over() || going.as_ref() == Some(s)) && Some(s) != now.as_ref()).take(SHOWN)
 }
 fn open<'a>(st: &'a State, s: &Session) -> Option<&'a Trail> {
     st.trails.get(&s.id).filter(|_| st.unfolded.as_ref() == Some(&s.id))
@@ -210,7 +221,7 @@ pub fn list(ui: &mut Ui, mut a: Rect, s: &Session) {
         let w = ui.p.measure(&took, 11.5, 400) + 4.0;
         ui.right(&took, r.cut_right(w), 11.5, 400, c.faint);
         // What did not work out has not been done.
-        ui.text(&words(&step, !step.failed), r, 12.0, 400, c.dim);
+        ui.text(&words(&step, step.over() && !step.failed), r, 12.0, 400, if step.over() { c.dim } else { c.text });
     }
     if let Some((n, all)) = t.at() {
         let mut r = a.cut_top(ROW);
@@ -219,7 +230,7 @@ pub fn list(ui: &mut Ui, mut a: Rect, s: &Session) {
         ui.text(&said, r.cut_left(w), 11.5, 400, c.faint);
         let one = (r.w + 4.0) / all as f32;
         for (i, p) in t.plan.iter().enumerate() {
-            let col = match p {
+            let col = match p.0 {
                 Part::Done => c.accent,
                 Part::Now => c.accent.alpha(0.5),
                 Part::Open => c.track,

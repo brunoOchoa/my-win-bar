@@ -639,3 +639,5 @@ Has a question = Bir sorusu var
 Step {} of {} = Adım {} / {}
 What Claude is doing = Claude ne yapıyor
 Each step and how long it takes, while it works = Çalışırken her adım ve süresi
+Running {} = {} çalışıyor
+Ran {} = {} çalıştı

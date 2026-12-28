@@ -637,3 +637,5 @@ Has a question = Má otázku
 Step {} of {} = Krok {} z {}
 What Claude is doing = Co Claude dělá
 Each step and how long it takes, while it works = Každý krok a jak dlouho trvá, když pracuje
+Running {} = Spouští {}
+Ran {} = Spuštěno {}
