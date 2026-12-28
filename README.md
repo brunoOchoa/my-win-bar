@@ -15,7 +15,7 @@ A ideia é deixar o Windows mais fácil e rápido no dia a dia.
 ## Experimentar
 
 Precisa do Windows 11 de 64 bits, do [Rust](https://rustup.rs) e das ferramentas de C++ do Visual Studio. Depois, abra `testar.cmd`.
-A barra aparece ao lado da do Windows, sem escondê-la. `fechar.cmd` encerra.
+A barra aparece ao lado da do Windows, sem escondê-la. `usar.cmd` abre no lugar dela. `fechar.cmd` encerra e traz a do Windows de volta.
 
 ## Origem e licença
 

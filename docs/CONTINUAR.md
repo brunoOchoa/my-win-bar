@@ -18,12 +18,22 @@ Feche e abra o Terminal. Baixe o repositório com `git clone`, abra a pasta no C
 - O GitHub compila e testa cada envio à `main` em um Windows de verdade: em 27 de dezembro, 280 testes passaram (3 ficam de fora por padrão).
   O programa pronto fica em Actions, na execução mais recente, como `smooth-x64`.
 - O pacote testado no PC foi compilado no Linux (alvo `windows-gnu`). O de `testar.cmd` usa o MSVC e também abriu e fechou direito.
-- Para fechar uma cópia aberta com dois cliques em `smooth.exe`, use `smooth.exe --quit`; `fechar.cmd` só encerra a de teste.
+- Para fechar uma cópia aberta com dois cliques em `smooth.exe`, use `smooth.exe --quit`; `fechar.cmd` encerra a de `testar.cmd` e a de `usar.cmd`.
 
 ## Detalhes a corrigir
 - [x] A sombra do painel só aparecia no fim da gota. Agora corre junto, na ida e na volta (`Birth::at`, campo `shadow`).
 - [x] Escolher em quais monitores a barra aparece: Ajustes > Barra (`Bar::on_screens` e `Bar::flip_screen` em `crates/core/src/config.rs`).
   No modo completo, a barra do Windows some de todos os monitores, também dos que ficaram sem a nossa.
+
+## Modo completo (decidido em 28 de dezembro de 2026)
+A barra fica embaixo, com espaço reservado, e só no monitor principal. Os outros dois ficam sem barra nenhuma, por escolha do dono do projeto.
+- [x] `usar.cmd` abre sem `--try`.
+- [x] Conferido em 28 de dezembro que a barra do Windows volta: ao fechar, ao derrubar o processo e depois de reiniciar o Explorer.
+  Dois defeitos saíram daí. O Explorer travava enquanto a nossa barra rodava, porque um aviso de um ícone dele mesmo voltava para ele antes
+  da resposta (`forward_later` em `tray.rs`). E a do Windows voltava em auto-ocultar, porque o pedido caía na nossa janela que ainda fechava
+  (`restore` em `taskbar.rs`: só apaga a anotação quando o Explorer aceita).
+- [ ] Usar por alguns dias e corrigir o que incomodar.
+- [ ] Abrir junto com o Windows.
 
 ## Depois
 1. ~~Visual Fumê: cores, tamanhos menores, bordas mais redondas.~~ Feito. As cores estão em `Palette::new` (`crates/shapes/src/color.rs`), os cantos em

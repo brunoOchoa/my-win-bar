@@ -6,6 +6,7 @@ use crate::Post;
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
+use std::sync::mpsc::{channel, Sender};
 use std::sync::{Mutex, OnceLock};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -281,6 +282,24 @@ fn forward(m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     LRESULT(out as isize)
 }
 
+/// An icon of Explorer itself. The thread that sends it waits for our answer, and its taskbar may need that very thread to
+/// go on: passed on at once, the two wait for each other for as long as we run. So Explorer gets it a moment later, once we
+/// have answered.
+fn forward_later(w: WPARAM, bytes: &[u8]) {
+    static LATER: OnceLock<Sender<(usize, Vec<u8>)>> = OnceLock::new();
+    let later = LATER.get_or_init(|| {
+        let (tx, rx) = channel::<(usize, Vec<u8>)>();
+        crate::util::thread("tray later", move || {
+            for (w, mut b) in rx {
+                let c = COPYDATASTRUCT { dwData: 1, cbData: b.len() as u32, lpData: b.as_mut_ptr() as _ };
+                forward(WM_COPYDATA, WPARAM(w), LPARAM(&c as *const _ as isize));
+            }
+        });
+        tx
+    });
+    let _ = later.send((w.0, bytes.to_vec()));
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct AppBarDataV2 {
@@ -413,12 +432,20 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         return LRESULT(at);
                     }
                 }
-                let through = if c.dwData == 0 { forward_appbar(w, c) } else { forward(m, w, l) };
+                if c.dwData == 0 {
+                    return forward_appbar(w, c);
+                }
                 if c.dwData != 1 || c.lpData.is_null() {
-                    return through;
+                    return forward(m, w, l);
                 }
                 let bytes = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize);
-                let Some(r) = parse(bytes) else { return through };
+                let Some(r) = parse(bytes) else { return forward(m, w, l) };
+                let through = if r.hwnd != 0 && explorer().is_some_and(|e| window_pid(id(e)) == window_pid(r.hwnd)) {
+                    forward_later(w, bytes);
+                    LRESULT(1)
+                } else {
+                    forward(m, w, l)
+                };
                 let mut ok = through;
                 let mut events = vec![];
                 HOST.with_borrow_mut(|host| {

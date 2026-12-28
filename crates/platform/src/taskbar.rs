@@ -84,12 +84,13 @@ pub fn run_dialog() -> bool {
 fn data(h: HWND) -> APPBARDATA {
     APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: h, ..Default::default() }
 }
-fn set_state(state: u32) {
-    if let Some(h) = explorer_bars().first() {
+/// Whether Explorer has taken it. Our own tray host stands before Explorer's taskbar, and while it closes, requests get lost in it.
+fn set_state(state: u32) -> bool {
+    explorer_bars().first().is_some_and(|h| {
         let mut d = data(*h);
         d.lParam = LPARAM(state as isize);
-        unsafe { SHAppBarMessage(ABM_SETSTATE, &mut d) };
-    }
+        unsafe { SHAppBarMessage(ABM_SETSTATE, &mut d) != 0 }
+    })
 }
 
 /// Whoever asks Explorer for something waits for its answer, and on some computers that takes very long. So a thread
@@ -190,7 +191,15 @@ pub fn restore() {
         }
     };
     show();
-    set_state(t.trim().parse().unwrap_or(ABS_ALWAYSONTOP));
+    let state = t.trim().parse().unwrap_or(ABS_ALWAYSONTOP);
+    let since = Instant::now();
+    while !set_state(state) {
+        if since.elapsed() > Duration::from_millis(1500) {
+            // The note stays: the guard tries again once this process is gone.
+            return show();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
     // Not before Explorer has answered. If it never does, there still is something for the guard to go by.
     let _ = std::fs::remove_file(note());
     // Another copy that is still running may have hidden it in the meantime.

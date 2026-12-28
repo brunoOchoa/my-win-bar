@@ -57,6 +57,7 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
 
 ## Regras
 - A barra do Windows sempre tem de voltar. Durante o trabalho, use `--try` (é o que `testar.cmd` faz).
+  `usar.cmd` abre no modo completo, sem `--try`: esconde a do Windows, reserva o espaço e assume as teclas.
 - Nada roda quando nada acontece; quem move é o compositor. Lógica sem Windows fica em `core` ou `goo`, com teste.
 - Antes de enviar: `cargo fmt --all`, `cargo clippy --workspace --all-targets` e `cargo test --workspace`.
 - As atualizações automáticas estão desligadas: `release::REPO` ainda aponta para o Smooth, e o botão de procurar versão instalaria o original.

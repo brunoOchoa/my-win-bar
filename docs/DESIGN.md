@@ -163,6 +163,10 @@ goes, and a screenshot that nobody took flies back into the pill.
    If Explorer is down at that moment, the guard keeps trying for ten minutes.
 3. If both die, the next start (or `smooth --restore`) finds the file.
 4. If Explorer restarts, it broadcasts `TaskbarCreated`. The new taskbar is hidden again.
+5. The note goes only once Explorer has accepted the old state. While our tray host closes, requests to the taskbar can get lost in it.
+
+Our tray host passes on to Explorer what it gets, but icons of Explorer itself a moment later and from a thread of its own: the thread of
+Explorer that sent them waits for our answer, and its taskbar can need that thread to go on.
 
 Whoever asks Explorer for something waits for its answer. That is what the thread `taskbar` is for: the interface only ever leaves a
 request there and goes on, even if Explorer never answers. On the way out it waits two seconds, and leaves the rest to the guard.
