@@ -3,23 +3,76 @@
 Uma barra para o Windows 11 no lugar da barra de tarefas. Ela é feita de partes separadas e arredondadas,
 e os painéis saem delas como gotas de vidro.
 
-![A barra](docs/images/barra.webp)
-
-| Janelas | Ajustes rápidos | Claude Code |
-|:---:|:---:|:---:|
-| ![Mapa das janelas abertas e as formas de arrumá-las](docs/images/janelas.webp) | ![Wi-Fi, som, brilho e atalhos](docs/images/ajustes.webp) | ![Limites de uso e sessões abertas](docs/images/claude.webp) |
+![A barra, em duas linhas para caber aqui](docs/images/barra.webp)
 
 > **Em desenvolvimento.** O programa ainda se chama `smooth`, o nome do projeto em que se baseia.
 
+[O que ela faz](#o-que-ela-faz) · [Instalar](#instalar) · [Usar](#usar) · [Configurar](#configurar) · [Desenvolver](#desenvolver)
+
 ## O que ela faz
 
-- **Menu Iniciar e busca** de aplicativos, arquivos e ajustes, com filtros.
-- **Alt+Tab** em carrossel, com as janelas ao vivo.
-- **Arrumar as janelas** de cada monitor com um clique, trocar de lugar arrastando e desfazer.
-- **Música** com a capa, avisos em pilha, calendário, tarefas, timer e o que você copiou.
-- **Volume de cada aplicativo**, brilho, Wi-Fi, Bluetooth e status do Teams.
-- **Memória, processador, disco e rede** na barra, com um botão para liberar memória.
-- **Claude Code:** limites de uso, sessões abertas e avisos, com permitir, negar e responder pela barra.
+Clique em uma parte da barra e o cartão dela se abre. As imagens usam dados de exemplo.
+
+### No dia a dia
+
+| **Início** | **Música** |
+|:---:|:---:|
+| ![Hora, timer, itens guardados e calendário](docs/images/inicio.webp) | ![Capa, controles, fila do Spotify e outros players](docs/images/musica.webp) |
+| Clique no relógio. Timer, tarefas, notificações, o que você guardou e a agenda do dia. | O que toca, com capa e controles. Mostra os outros players e a fila do Spotify; clique em uma música para pular até ela. |
+
+| **Ajustes rápidos** | **Volume de cada aplicativo** |
+|:---:|:---:|
+| ![Wi-Fi, Bluetooth, som, energia, brilho e atalhos](docs/images/ajustes.webp) | ![Um controle de volume para cada aplicativo](docs/images/volume.webp) |
+| Wi-Fi, Bluetooth, som, energia, brilho e atalhos em um lugar só. | Clique na seta ao lado do volume. Baixe um aplicativo sem mexer nos outros. |
+
+| **Clima** | **Captura de tela** |
+|:---:|:---:|
+| ![Temperatura de agora, das próximas horas e dos próximos dias](docs/images/clima.webp) | ![A captura pronta para arrastar](docs/images/captura.webp) |
+| Agora, as próximas horas e os próximos dias da sua cidade. | Depois de capturar, arraste a imagem direto para uma conversa, ou edite, guarde e apague. |
+
+### Abrir e achar
+
+| **Menu Iniciar** | **Busca** |
+|:---:|:---:|
+| ![Aplicativos fixados, recentes e todos](docs/images/iniciar.webp) | ![Resultados da busca com os filtros](docs/images/busca.webp) |
+| Tecla <kbd>Win</kbd>. Fixados, arquivos recentes e todos os aplicativos. | Comece a digitar. <kbd>Tab</kbd> filtra por aplicativos, arquivos ou configurações. |
+
+### O que você copiou
+
+<kbd>Win</kbd>+<kbd>V</kbd>. Textos, links, cores, imagens e arquivos, com busca e prévia. Fixe o que usa sempre.
+
+![Textos, imagens e arquivos copiados](docs/images/copiados.webp)
+
+### Janelas e aplicativos
+
+| **Arrumar as janelas** | **Opções do aplicativo** | **Status do Teams** |
+|:---:|:---:|:---:|
+| ![Mapa das janelas abertas e as formas de arrumá-las](docs/images/janelas.webp) | ![Menu do botão direito em um aplicativo](docs/images/aplicativo.webp) | ![Menu com os status do Teams](docs/images/teams.webp) |
+| Escolha um desenho e tudo vai para o lugar. Arraste no mapa para trocar duas janelas ou levar a outro monitor. **Desfazer** devolve como estava. | Botão direito no ícone: nova janela, fixar, trocar o ícone, fechar tudo. | Botão direito no ícone do Teams: mude o status sem abrir o programa. |
+
+O <kbd>Alt</kbd>+<kbd>Tab</kbd> também é nosso: um carrossel com as janelas ao vivo.
+
+### Claude Code
+
+A barra mostra o que o [Claude Code](https://claude.com/claude-code) está fazendo, passo a passo, e avisa quando ele termina ou precisa de você.
+
+| **Limites e sessões** | **Permitir** | **Responder** |
+|:---:|:---:|:---:|
+| ![Limites de uso, sessões abertas e os passos de cada uma](docs/images/claude.webp) | ![Pedido de permissão com Negar e Permitir](docs/images/claude-permitir.webp) | ![Pergunta do Claude com as opções](docs/images/claude-responder.webp) |
+| Quanto você já usou, as sessões abertas e os passos de cada uma. | Veja o comando e permita ou negue pela barra. | Escolha a resposta de uma pergunta sem trocar de janela. |
+
+### Na própria barra
+
+- **Memória, processador, disco e rede**, sempre à vista. O cartão da memória tem um botão para liberá-la.
+- **Códigos de acesso** que chegam nas notificações, prontos para copiar.
+- **Contribuições no GitHub** dos últimos dias.
+- Segure e arraste uma parte para mudá-la de lugar. Escolha quais aparecem e em quais monitores.
+
+### Temas
+
+| **Líquido** | **Fumê** | **Preto** | **Claro** |
+|:---:|:---:|:---:|:---:|
+| ![Ajustes rápidos no tema Líquido](docs/images/tema-liquido.webp) | ![Ajustes rápidos no tema Fumê](docs/images/tema-fume.webp) | ![Ajustes rápidos no tema Preto](docs/images/tema-preto.webp) | ![Ajustes rápidos no tema Claro](docs/images/tema-claro.webp) |
 
 ## Instalar
 
@@ -89,7 +142,11 @@ Segure e arraste uma parte da barra para mudá-la de lugar. O botão direito mos
 
 ## Configurar
 
-Abra os ajustes rápidos (<kbd>Win</kbd>+<kbd>A</kbd>) e clique na engrenagem. O principal:
+Abra os ajustes rápidos (<kbd>Win</kbd>+<kbd>A</kbd>) e clique na engrenagem. A janela pode ser arrastada para onde não atrapalhe.
+
+![Janela de configurações, na página Aparência](docs/images/configuracoes.webp)
+
+O principal:
 
 | Para | Vá em |
 |---|---|
@@ -120,6 +177,8 @@ As configurações ficam em `target\dados`, dentro da pasta do projeto. **`cargo
 - [docs/CONTINUAR.md](docs/CONTINUAR.md): o que está pronto e o que vem agora.
 - [docs/DESIGN.md](docs/DESIGN.md): como o motor funciona.
 - `design/prototipo/index.html`: o protótipo, que abre no navegador ([vídeo](design/prototipo/demonstracao.mp4)).
+
+As imagens desta página são desenhadas pelo próprio programa. Para refazê-las, compile e rode `python docs/telas.py`.
 
 Antes de enviar mudanças:
 
