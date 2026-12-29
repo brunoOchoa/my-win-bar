@@ -241,6 +241,63 @@ impl Well {
     }
 }
 
+/// What slides from place to place in a row and is drawn long on its way, as one end of it is ahead of the other.
+pub struct Thumb {
+    pub visual: ShapeVisual,
+    props: CompositionPropertySet,
+    geo: CompositionRoundedRectangleGeometry,
+    shape: CompositionSpriteShape,
+    at: Cell<Option<Rect>>,
+}
+impl Thumb {
+    pub fn new(gfx: &Gfx) -> Result<Thumb> {
+        let c = &gfx.compositor;
+        let visual = c.CreateShapeVisual()?;
+        let props = c.CreatePropertySet()?;
+        for n in [h!("a"), h!("b"), h!("w")] {
+            props.InsertScalar(n, 0.0)?;
+        }
+        let geo = c.CreateRoundedRectangleGeometry()?;
+        for (n, e) in [(h!("Offset.X"), h!("Min(p.a, p.b)")), (h!("Size.X"), h!("Abs(p.a - p.b) + p.w"))] {
+            let e = c.CreateExpressionAnimationWithExpression(e)?;
+            e.SetReferenceParameter(h!("p"), &props)?;
+            geo.StartAnimation(n, &e)?;
+        }
+        let shape = c.CreateSpriteShapeWithGeometry(&geo)?;
+        visual.Shapes()?.Append(&shape)?;
+        Ok(Thumb { visual, props, geo, shape, at: Cell::new(None) })
+    }
+    pub fn color(&self, gfx: &Gfx, col: Color) -> Result<()> {
+        self.shape.SetFillBrush(&gfx.compositor.CreateColorBrushWithColor(ui_color(col))?)
+    }
+    /// `area`: how large the row is. Both ends take the springs, the first of which is the faster one.
+    pub fn go(&self, area: (f32, f32), r: Rect, radius: f32, on: [Option<Spring>; 2]) -> Result<()> {
+        let was = self.at.replace(Some(r));
+        if was == Some(r) {
+            return Ok(());
+        }
+        self.visual.SetSize(v2(area.0, area.1))?;
+        put(&self.geo, h!("Offset.Y"), r.y)?;
+        put(&self.geo, h!("Size.Y"), r.h)?;
+        self.geo.SetCornerRadius(v2(radius, radius))?;
+        put(&self.props, h!("w"), r.w)?;
+        // Another size is another row.
+        let same = was.is_some_and(|w| (w.w, w.h, w.y) == (r.w, r.h, r.y));
+        for (n, s) in [h!("a"), h!("b")].into_iter().zip(on) {
+            go(&self.props, n, None, r.x, s.filter(|_| same), Duration::ZERO)?;
+        }
+        Ok(())
+    }
+}
+/// Something in a list that is no picture gets fainter as a whole where the pictures around it fade. `mid`: where its middle is.
+pub fn soft_whole(gfx: &Gfx, v: &impl Interface, scroller: &Visual, mid: f32, view: f32, total: f32, soft: f32) -> Result<()> {
+    let top = format!("Clamp(({mid} + s.Offset.Y) / Max(Clamp(-s.Offset.Y, 0, {soft}), 0.01), 0, 1)");
+    let bottom = format!("Clamp(({view} - {mid} - s.Offset.Y) / Max(Clamp({total} - {view} + s.Offset.Y, 0, {soft}), 0.01), 0, 1)");
+    let e = gfx.compositor.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("{top} * {bottom}")))?;
+    e.SetReferenceParameter(h!("s"), scroller)?;
+    v.cast::<Visual>()?.StartAnimation(h!("Opacity"), &e)
+}
+
 /// Bars that dance to the music.
 pub struct Wave {
     pub visual: ShapeVisual,

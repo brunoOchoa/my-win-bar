@@ -1657,6 +1657,10 @@ impl App {
             let now = Instant::now();
             was.map(|(h, left)| (h, left.unwrap_or(now))).filter(|(h, left)| now - *left < FADES && wins::overview(*h)).map(|(h, left)| (h, Some(left)))
         };
+        if was.is_none() && self.overview.is_some() && !self.panel().is_some_and(crate::overlay::moves) {
+            // With a panel open the bar would stay, and then be there all at once.
+            self.close(false);
+        }
         match self.overview {
             Some((_, Some(_))) => self.after(Tick::Look, 16),
             None if was.is_some() => self.windows(),
@@ -1744,7 +1748,7 @@ impl App {
             let side = Side::of(Scene {
                 away,
                 revealed: self.revealed == Some(id),
-                used: panel == Some(false) && !shot || panel.is_none() && menu,
+                used: !overview && (panel == Some(false) && !shot || panel.is_none() && menu),
                 middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: !overview && (pointed || shot || self.news(full) || !full && self.st.stack.monitor == id && !self.st.stack.cards.is_empty()),
             });

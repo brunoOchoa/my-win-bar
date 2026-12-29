@@ -647,12 +647,13 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         p.clip(rect(0.0, 0.0, 0.0, 0.0));
         let mut ui = Ui::new(p, st, ctx);
         views::draw(&mut ui, w);
-        let low = ui.out.pieces;
+        let (high, low): (Vec<_>, Vec<_>) = ui.out.pieces.into_iter().partition(|p| p.over);
         p.unclip();
         crate::ui::grounds(&mut Ui::new(p, st, ctx), &low);
         let mut ui = Ui::new(p, st, ctx);
         views::draw(&mut ui, w);
         out = ui.out;
+        crate::ui::grounds(&mut Ui::new(p, st, ctx), &high);
         if let Some((r, q)) = out.ring {
             p.stroke(r, q, 2.0, st.pal.accent);
         }

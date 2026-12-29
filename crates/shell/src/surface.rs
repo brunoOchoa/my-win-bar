@@ -5,7 +5,7 @@ use crate::ui::{draw_sprite, Ctx, Drawn, Drops, Out, Piece, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
 use smooth_compose::goo::{Buds, Flow};
-use smooth_compose::parts::{glide, soft_edges, Bead, Caret, Frame, Lens, Marquee, Wave, Well};
+use smooth_compose::parts::{glide, soft_edges, soft_whole, Bead, Caret, Frame, Lens, Marquee, Thumb, Wave, Well};
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
@@ -94,6 +94,8 @@ struct Lively {
     layer: Layer,
     line: Line,
     well: Option<Well>,
+    thumb: Option<Thumb>,
+    over: bool,
     r: Rect,
 }
 /// What moves by itself below the painted part of a page.
@@ -101,6 +103,9 @@ struct Ground {
     holder: ContainerVisual,
     line: Line,
     well: Option<Well>,
+    thumb: Option<Thumb>,
+    /// For words on top of all that.
+    words: Option<Layer>,
 }
 /// The level of a piece: its line, what is in that, and the drop it is held by while the pointer is on it.
 struct Line {
@@ -179,6 +184,25 @@ impl Line {
 fn on_line(p: &Piece, at: Option<Rect>) -> Option<bool> {
     let (b, _) = p.level?;
     Some(at.is_some_and(|r| r.contains(p.r.x + b.cx(), p.r.y + b.cy())))
+}
+/// What is chosen in a row slides there. `well` is what it lies on.
+fn slide(cx: &Cx, host: &ContainerVisual, thumb: &mut Option<Thumb>, well: &Option<Well>, p: &Piece) -> Result<()> {
+    let k = cx.scale;
+    let Some((r, q, col)) = p.thumb else {
+        return thumb.take().map_or(Ok(()), |t| host.Children()?.Remove(&t.visual));
+    };
+    if thumb.is_none() {
+        let t = Thumb::new(cx.gfx)?;
+        match well {
+            Some(w) => host.Children()?.InsertAbove(&t.visual, &w.visual)?,
+            None => host.Children()?.InsertAtBottom(&t.visual)?,
+        }
+        *thumb = Some(t);
+    }
+    let t = thumb.as_ref().unwrap();
+    t.color(cx.gfx, col)?;
+    let at = rect(r.x * k, r.y * k, r.w * k, r.h * k);
+    t.go((p.r.w * k, p.r.h * k), at, q * k, [cx.motion.feedback(), cx.motion.panel()])
 }
 /// Colour runs into a switch, or out of it.
 fn pour_into(cx: &Cx, host: &ContainerVisual, well: &mut Option<Well>, p: &Piece) -> Result<()> {
@@ -318,7 +342,7 @@ impl Body {
                     } else {
                         self.scroller.Children()?.InsertBelow(&holder, &self.hover.visual)?;
                     }
-                    Lively { holder, layer, line: Line::new(), well: None, r }
+                    Lively { holder, layer, line: Line::new(), well: None, thumb: None, over: p.over, r }
                 }
             };
             l.holder.SetSize(Vector2 { X: r.w, Y: r.h })?;
@@ -328,15 +352,24 @@ impl Body {
                 if let Some((b, v)) = p.level.filter(|_| scrolls) {
                     ui.level(b, v, p.tint, p.track);
                 }
+                ui.words(rect(0.0, 0.0, p.r.w, p.r.h), &p.words);
             })?;
             let moved = l.r != r;
-            if fitted || (fresh || moved) && scrolls {
+            if p.over && p.level.is_none() {
+                if scrolls && (fitted || fresh || moved) {
+                    soft_whole(cx.gfx, &l.holder, &self.scroller.cast()?, r.cy(), self.area.h * k, self.total * k, 26.0 * k)?;
+                } else if fitted && !scrolls {
+                    fade(&l.holder, None, 1.0, Duration::ZERO, Duration::ZERO)?;
+                }
+            } else if fitted || (fresh || moved) && scrolls {
                 self.soften(cx, &l.layer, r.y)?;
             }
-            let comes = fresh && !first && !m.reduced;
+            // What is part of a painted row is there when that is.
+            let comes = fresh && !first && !m.reduced && !p.over;
             // What scrolls fades at the edges, and only pictures can do that.
             l.line.set(cx, &l.holder, &p, scrolls, comes)?;
             pour_into(cx, &l.holder, &mut l.well, &p)?;
+            slide(cx, &l.holder, &mut l.thumb, &l.well, &p)?;
             if fresh {
                 glide(&l.holder, r.x, r.y, None)?;
                 let small = p.out_of.as_ref().and_then(|key| self.covers.iter().find(|c| c.0 == *key)).map(|c| px(c.1.offset(-self.area.x, self.scroll - self.area.y), k));
@@ -364,13 +397,18 @@ impl Body {
                 }
             } else if moved {
                 // As fast as the glass, or its edge would run over what is last.
-                glide(&l.holder, r.x, r.y, m.follow())?;
+                glide(&l.holder, r.x, r.y, m.follow().filter(|_| !p.over))?;
             }
             l.r = r;
+            l.over = p.over;
             self.pieces.insert(p.key, l);
         }
         let out = m.popover();
         for (key, l) in old {
+            if l.over {
+                self.scroller.Children()?.Remove(&l.holder)?;
+                continue;
+            }
             // A ground stays until the next one covers it.
             let ground = key.starts_with("tint");
             let (after, out) = if ground { (m.content_in() * 2, m.content_in()) } else { (Duration::ZERO, out) };
@@ -555,6 +593,8 @@ pub struct Page {
     chrome: Layer,
     /// Below what is painted.
     low: ContainerVisual,
+    /// And on top of it.
+    high: ContainerVisual,
     grounds: HashMap<String, Ground>,
     /// Painted with twice the detail, so that it stays sharp while it is larger.
     fine: bool,
@@ -586,6 +626,8 @@ impl Page {
         let low = c.CreateContainerVisual()?;
         root.Children()?.InsertAtTop(&low)?;
         root.Children()?.InsertAtTop(&chrome.visual)?;
+        let high = c.CreateContainerVisual()?;
+        root.Children()?.InsertAtTop(&high)?;
         glass.content.Children()?.InsertAtTop(&root)?;
         glass.above.Children()?.InsertAtTop(&above)?;
         Ok(Page {
@@ -593,6 +635,7 @@ impl Page {
             above,
             chrome,
             low,
+            high,
             grounds: HashMap::new(),
             fine: false,
             size: Rect::default(),
@@ -810,8 +853,9 @@ impl Page {
                 Some(g) => g,
                 None => {
                     let holder = cx.gfx.compositor.CreateContainerVisual()?;
-                    self.low.Children()?.InsertAtTop(&holder)?;
-                    Ground { holder, line: Line::new(), well: None }
+                    let host = if p.over { &self.high } else { &self.low };
+                    host.Children()?.InsertAtTop(&holder)?;
+                    Ground { holder, line: Line::new(), well: None, thumb: None, words: None }
                 }
             };
             let r = px(p.r, cx.scale);
@@ -819,9 +863,19 @@ impl Page {
             glide(&g.holder, r.x, r.y, None)?;
             g.line.set(cx, &g.holder, p, false, false)?;
             pour_into(cx, &g.holder, &mut g.well, p)?;
+            slide(cx, &g.holder, &mut g.thumb, &g.well, p)?;
+            if !p.words.is_empty() {
+                if g.words.is_none() {
+                    let l = cx.gfx.layer()?;
+                    g.holder.Children()?.InsertAtTop(&l.visual)?;
+                    g.words = Some(l);
+                }
+                let all = rect(0.0, 0.0, p.r.w, p.r.h);
+                g.words.as_ref().unwrap().paint(all.w, all.h, cx.scale, |q| Ui::new(q, cx.st, cx.ctx).words(all, &p.words))?;
+            }
             self.grounds.insert(p.key.clone(), g);
         }
-        old.values().try_for_each(|g| self.low.Children()?.Remove(&g.holder))
+        old.values().try_for_each(|g| g.holder.Parent()?.Children()?.Remove(&g.holder))
     }
 
     /// Pills run out of the field the first time, and only the chosen one changes from then on.
@@ -1139,7 +1193,7 @@ impl Page {
             Some((Place::Chrome(_), r, q)) => {
                 if self.hover.is_none() {
                     let f = Frame::new(cx.gfx, (self.size.w, self.size.h), 0.0, cx.st.pal.glow)?;
-                    self.root.Children()?.InsertAbove(&f.visual, &self.chrome.visual)?;
+                    self.root.Children()?.InsertAbove(&f.visual, &self.high)?;
                     self.hover = Some(f);
                 }
                 let f = self.hover.as_ref().unwrap();

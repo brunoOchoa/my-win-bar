@@ -216,6 +216,12 @@ pub struct Piece {
     pub out_of: Option<String>,
     /// It is a switch that fills with colour.
     pub fill: Option<Fill>,
+    /// What slides to another place in it: that, how round it is, and its colour.
+    pub thumb: Option<(Rect, f32, Color)>,
+    /// Words next to each other on top of that, and which of them are chosen.
+    pub words: Vec<(String, bool)>,
+    /// On top of what is painted, not below it.
+    pub over: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fill {
@@ -228,7 +234,7 @@ pub struct Fill {
 }
 impl Piece {
     pub fn new(key: String, r: Rect) -> Piece {
-        Piece { key, r, level: None, tint: None, track: None, under: false, out_of: None, fill: None }
+        Piece { key, r, level: None, tint: None, track: None, under: false, out_of: None, fill: None, thumb: None, words: vec![], over: false }
     }
 }
 
@@ -337,10 +343,6 @@ impl<'a, 'p> Ui<'a, 'p> {
             self.p.fill(rect(r.x / k, r.y / k, r.w / k, r.h / k), r.h / k / 2.0, col);
         }
     }
-    /// What a slider or a switch is held by.
-    pub fn knob(&self, x: f32, y: f32, radius: f32, col: Color) {
-        self.p.circle(x, y, radius, if self.clear() { Color::WHITE } else { col });
-    }
     /// The name of a part, as far from what is above it as from what is below.
     pub fn section(&self, a: &mut Rect, s: &str) {
         self.text(s, a.cut_top(crate::views::SECTION), 12.5, 600, self.c.dim);
@@ -397,20 +399,44 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     /// The whole row is interactive. Padding positions only the switch itself.
     pub fn toggle(&mut self, r: Rect, pad: f32, radius: f32, on: bool, label: &str, act: Act) {
-        self.draw_toggle(r, pad, on);
+        self.draw_toggle(r, pad, on, label);
         self.spot(r, label, radius, act).role = Role::Toggle(on);
     }
-    fn draw_toggle(&self, r: Rect, pad: f32, on: bool) {
+    fn draw_toggle(&mut self, r: Rect, pad: f32, on: bool, label: &str) {
+        let c = self.c;
         let t = rect(r.right() - pad - 42.0, r.cy() - 12.0, 42.0, 24.0);
-        self.p.fill(t, 12.0, if on { self.c.accent } else { self.c.track });
-        let x = if on { t.right() - 12.0 } else { t.x + 12.0 };
-        self.knob(x, t.cy(), 8.5, if on { self.c.on_accent } else { self.c.dim });
+        let knob = |x: f32| rect(x, 12.0, 0.0, 0.0).inset(-8.5, -8.5);
+        let col = match on {
+            _ if self.clear() => Color::WHITE,
+            true => c.on_accent,
+            false => c.dim,
+        };
+        // The colour comes from where the knob was, and goes back there.
+        let fill = Fill { on, radius: 12.0, cols: [c.track, c.accent], from: (12.0, 12.0) };
+        self.row(Piece { fill: Some(fill), thumb: Some((knob(if on { 30.0 } else { 12.0 }), 8.5, col)), ..Piece::new(format!("switch:{label}"), t) });
+    }
+    /// A piece on top of what is painted, by a name nothing else has.
+    fn row(&mut self, mut p: Piece) {
+        while self.out.pieces.iter().any(|o| o.key == p.key) {
+            p.key.push('+');
+        }
+        p.over = true;
+        self.out.pieces.push(p);
+    }
+    fn cells(r: Rect, n: usize) -> impl Iterator<Item = Rect> {
+        r.inset(3.0, 3.0).columns(n, 3.0).into_iter()
+    }
+    /// The words of a row to choose from.
+    pub fn words(&self, r: Rect, words: &[(String, bool)]) {
+        for ((label, on), cell) in words.iter().zip(Self::cells(r, words.len().max(1))) {
+            self.center(label, cell.inset(4.0, 0.0), 12.5, if *on { 600 } else { 400 }, if *on { self.c.text } else { self.c.dim });
+        }
     }
     /// A thick slider with an icon inside.
     pub fn slider(&mut self, r: Rect, value: f32, glyph: Option<char>, label: &str, slide: Slide) {
         let v = value.clamp(0.0, 1.0);
         let q = r.h / 2.0;
-        self.out.pieces.push(Piece { level: Some((rect(0.0, 0.0, r.w, r.h), v)), under: true, ..Piece::new(format!("slider:{label}"), r) });
+        self.out.pieces.push(Piece { level: Some((rect(0.0, 0.0, r.w, r.h), v)), under: glyph.is_some(), over: glyph.is_none(), ..Piece::new(format!("slider:{label}"), r) });
         if let Some(gl) = glyph {
             self.p.icon(gl, rect(r.x, r.y, r.h, r.h), (r.h * 0.44).min(17.0), self.c.on_accent);
         }
@@ -420,13 +446,13 @@ impl<'a, 'p> Ui<'a, 'p> {
         s.value = v;
     }
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
-        self.p.fill(r, r.h / 2.0, self.c.well);
-        let cells = r.inset(3.0, 3.0).columns(items.len(), 3.0);
-        for ((label, on, act), cell) in items.iter().zip(cells) {
-            if *on {
-                self.p.fill(cell, cell.h / 2.0, self.c.raised);
-            }
-            self.center(label, cell.inset(4.0, 0.0), 12.5, if *on { 600 } else { 400 }, if *on { self.c.text } else { self.c.dim });
+        let (c, home) = (self.c, rect(0.0, 0.0, r.w, r.h));
+        let on = items.iter().position(|i| i.1).and_then(|i| Self::cells(home, items.len()).nth(i));
+        let words: Vec<_> = items.iter().map(|i| (i.0.clone(), i.1)).collect();
+        let key = words.iter().map(|w| w.0.as_str()).collect::<Vec<_>>().join("|");
+        let fill = Fill { on: false, radius: r.h / 2.0, cols: [c.well, c.well], from: (0.0, 0.0) };
+        self.row(Piece { fill: Some(fill), thumb: on.map(|t| (t, t.h / 2.0, c.raised)), words, ..Piece::new(format!("row:{key}"), r) });
+        for ((label, on, act), cell) in items.iter().zip(Self::cells(r, items.len())) {
             let s = self.spot(cell, label, cell.h / 2.0, act.clone());
             s.role = Role::Radio(*on);
         }
@@ -626,6 +652,10 @@ pub fn grounds(ui: &mut Ui, pieces: &[Piece]) {
         if let Some((b, v)) = i.level {
             ui.level(b.offset(i.r.x, i.r.y), v, i.tint, i.track);
         }
+        if let Some((r, q, col)) = i.thumb {
+            ui.p.fill(r.offset(i.r.x, i.r.y), q, col);
+        }
+        ui.words(i.r, &i.words);
     }
 }
 /// A level in pixels: the line, how far its colour goes, and the drop at its end. All of them lie on whole pixels,

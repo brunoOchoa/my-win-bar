@@ -438,7 +438,7 @@ pub fn piece(ui: &mut Ui, w: &What, key: &str) {
 }
 /// Its list changes while one looks at it, and does so piece by piece.
 pub fn lives(w: &What) -> bool {
-    matches!(w, What::Quick(Quick::Sound | Quick::Main) | What::Media)
+    matches!(w, What::Quick(Quick::Sound | Quick::Main) | What::Media | What::Settings(_))
 }
 /// What is in it hangs on its upper edge, as it gets higher and lower while it is open.
 pub fn hangs(w: &What) -> bool {

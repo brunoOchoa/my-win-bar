@@ -77,7 +77,7 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
   junta imagens vivas da área de trabalho e das janelas que estão sob o vidro (`wins::below`), e o borrado é o `blur` da paleta (`Backdrop::Clear`).
   Usa partes do Windows sem documentação; se faltarem, volta ao vidro do Windows (`Backdrop::Live`), que os outros temas ainda usam.
   O dono quer **chapado e reto**: uma cor só, sem brilho, sem degradê e sem distorção nas beiradas (já foi tentado, e ele não gostou). O que diz que é
-  vidro é uma linha fina em volta (`rim`; nos cartões, `Ui::edge`). Pinte cartões com `ui.plate`, barras com `ui.tube` e bolinhas com `ui.knob`.
+  vidro é uma linha fina em volta (`rim`; nos cartões, `Ui::edge`). Pinte cartões com `ui.plate` e barras com `ui.tube`.
   O Windows guarda o borrado no tamanho em que o viu primeiro: por isso `Glass::cover` o pede já no tamanho final.
   O Líquido também escurece o claro (`slope`).
 - A gota tem de terminar **igual** ao painel parado: cantos exatos (`even` e `snap` em `goo`, com teste) e as cores que cada um tem no fim (`tint` em
@@ -94,6 +94,8 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
   mouse em cima, a gota (`Bead` em `compose/src/parts.rs`, forma em `goo::bead`) sai da ponta da cor (`Body::reach`). Não pinte o trilho à parte.
 - No painel rápido, o que muda é peça: a cor de um botão (`Piece::fill`, `Well` em `parts.rs`) escorre do ícone e volta para ele; brilho e volume são a
   mesma linha, grossa (`thick`), com a gota por dentro. O que `views::draw` põe em `pieces` fica por baixo do que é pintado (`Page::settle`).
+- Chaves e fileiras de escolha (`Ui::toggle`, `Ui::segments`) são peças por cima do que é pintado (`Piece::over`): a cor escorre da bolinha, e o que está
+  escolhido desliza esticado (`Thumb` em `parts.rs`). Vale em todo painel, também nos Ajustes, onde elas somem na borda da rolagem (`soft_whole`).
 - A mola de `goo` não aceita amortecimento 1: divide por zero e o filme perde quadros.
 
 ## Painel de mídia
@@ -120,7 +122,7 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
 
 ## Win+Tab (Visão de Tarefas)
 - Ela cobre tudo, até a nossa barra. Enquanto existe (`wins::overview`, `oversee` em `app.rs`), a barra sai de cena e não relê a lista de janelas, que
-  muda à toa. Só volta depois que ela sumiu mesmo, com a animação de entrada; antes, aparecia pronta, de uma vez.
+  muda à toa. Um painel aberto se fecha nessa hora (menos os Ajustes), senão a barra não sairia. Só volta depois que ela sumiu mesmo, com a animação de entrada; antes, aparecia pronta, de uma vez.
 - Para testar, não use `explorer shell:::{3080F90E…}`: dá erro. Veja também se quem usa o PC não está com algo em tela cheia.
 
 ## Janelas
