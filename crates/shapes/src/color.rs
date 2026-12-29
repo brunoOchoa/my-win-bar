@@ -325,7 +325,7 @@ impl Palette {
 /// How much black a picture needs over it for white words to be read on it, 0–1. The brightest parts decide, not the middle.
 pub fn veil(rgba: &[u8]) -> f32 {
     const READS: f32 = 0.4;
-    let mut light: Vec<u8> = rgba.chunks_exact(4).step_by(23).map(|p| ((p[0] as u32 * 54 + p[1] as u32 * 183 + p[2] as u32 * 19) >> 8) as u8).collect();
+    let mut light: Vec<u8> = rgba.as_chunks::<4>().0.iter().step_by(23).map(|p| ((p[0] as u32 * 54 + p[1] as u32 * 183 + p[2] as u32 * 19) >> 8) as u8).collect();
     light.sort_unstable();
     let Some(high) = light.get(light.len() * 9 / 10) else { return 0.0 };
     (1.0 - READS / (*high as f32 / 255.0).max(0.01)).clamp(0.42, 0.6)
