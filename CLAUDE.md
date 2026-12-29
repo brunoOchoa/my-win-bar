@@ -82,6 +82,28 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
   `compose/src/goo.rs`). Nada pode aparecer só depois dela.
 - A sombra é oca (`shadow_pixels`): nada de preto por baixo do vidro, senão ele aparece quando o vidro some ou estica.
 
+## Painel de som
+- A cor do dispositivo escolhido escorre para o outro (`Pour` em `goo`, `Flow` em `compose/src/goo.rs`), a partir de onde se clicou.
+- O que entra, sai ou troca de lugar numa lista é uma peça própria (`Out::pieces`, `views::piece`, `Body::pieces` em `surface.rs`); o nível dela se move
+  sozinho. Listas vivas (`views::lives`) mudam de tamanho sem ser refeitas, e o conteúdo fica preso ao topo do vidro (`views::hangs`).
+- Enquanto o painel ainda sai como gota, uma lista de outro tamanho espera (`pouring` em `app.rs`), senão a gota é cortada.
+- Para ver isso, use dispositivos falsos: nunca troque a saída de som de quem está usando o PC.
+- A mola de `goo` não aceita amortecimento 1: divide por zero e o filme perde quadros.
+
+## Painel de mídia
+- A parte de mídia da barra abre `What::Media` (`views/media.rs`); o relógio abre `What::Home`, que não mostra mais o que toca.
+- `platform/src/media.rs` lê o nome, o artista e a capa de **todos** os players (`Player`), e o resto só do principal (`Track`). `Cmd::Pick` troca o principal.
+- As capas são sprites com a chave `art:<app>:<título>`: quando outro player vira o principal, a capa cresce e desliza sozinha. O resto são peças.
+- O cartão tingido é uma peça `under`: fica por baixo e só aparece ou some.
+- `Act::Front` traz o app para a frente ou o abre; ao contrário de `Act::App`, nunca o minimiza.
+- O Windows não entrega fila nem playlists. A fila vem da API do Spotify (`core/src/spotify.rs`, `platform/src/spotify.rs`): cada pessoa cria o seu app lá,
+  cola o Client ID em Ajustes → Música e entra pelo navegador (PKCE, sem segredo no código; a volta é `http://127.0.0.1:8377/spotify`).
+  A permissão, só de leitura, fica criptografada pelo Windows em `target/dados/spotify.key`. Nunca a mostre nem a registre.
+- A fila só é pedida com o painel aberto: ao abrir e quando muda a música, a ordem ou a repetição (`ask_queue`). Nada de relógio.
+  Clicar numa música da fila pula até ela (`Cmd::Ahead`), sem usar a API. Se falta altura na tela, a fila encolhe primeiro, porque as capas não rolam.
+- As playlists precisam de outra permissão (`playlist-read-private`) e de entrar de novo; ainda não foram feitas.
+- Antes de filmar testes na tela, veja se quem usa o PC não está em reunião: o painel de teste aparece para todos.
+
 ## Janelas
 - A conta dos lugares está em `core/src/tile.rs` (com testes); mover, conferir e devolver, em `platform/src/wins.rs` (`put`, `settle`, `remember`,
   `put_back`); o que o programa sabe, em `shell/src/desk.rs`; o painel, em `views/desk.rs`; arrastar no mapa, em `input.rs`.

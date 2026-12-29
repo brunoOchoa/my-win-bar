@@ -17,6 +17,14 @@ pub mod g {
     pub const OFFLINE: char = '\u{F384}';
     pub const BLUETOOTH: char = '\u{E702}';
     pub const VOLUME: [char; 4] = ['\u{E992}', '\u{E993}', '\u{E994}', '\u{E995}'];
+    pub const LIST: char = '\u{E90B}';
+    pub const MUSIC: char = '\u{E8D6}';
+    pub const SHUFFLE: char = '\u{E8B1}';
+    pub const REPEAT: char = '\u{E8EE}';
+    pub const REPEAT_ONE: char = '\u{E8ED}';
+    pub const BACK10: char = '\u{ED3C}';
+    pub const FORWARD30: char = '\u{ED3D}';
+    pub const HEART: char = '\u{EB51}';
     pub const MUTE: char = '\u{E74F}';
     pub const POWER: char = '\u{E7E8}';
     pub const LOCK: char = '\u{E72E}';
@@ -147,6 +155,8 @@ pub enum Drawn {
     Icon(Rc<Bitmap>, f32),
     /// With what Teams says about its user in the corner.
     Signed(Rc<Bitmap>, Sign),
+    /// The cover of what plays, or the picture of the app that plays it.
+    Art(Rc<Bitmap>, bool),
     /// Name to take a letter from while there is no icon.
     Letter(String),
     Dot(Color),
@@ -160,6 +170,7 @@ impl PartialEq for Drawn {
         match (self, o) {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Signed(a, x), Drawn::Signed(b, y)) => Rc::ptr_eq(a, b) && x == y,
+            (Drawn::Art(a, x), Drawn::Art(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) => true,
@@ -186,6 +197,24 @@ impl Drops {
     }
 }
 
+/// Something in a list that has a life of its own: it comes, goes and moves while the rest stands still. `views::piece` paints it.
+#[derive(Clone, PartialEq)]
+pub struct Piece {
+    pub key: String,
+    pub r: Rect,
+    /// A line in it, seen from its corner, and how full that is.
+    pub level: Option<(Rect, f32)>,
+    /// The colour of that, if it is not the usual one.
+    pub tint: Option<Color>,
+    /// It lies below everything else and only fades, as a ground does.
+    pub under: bool,
+}
+impl Piece {
+    pub fn new(key: String, r: Rect) -> Piece {
+        Piece { key, r, level: None, tint: None, under: false }
+    }
+}
+
 /// Everything a view declares besides what it paints.
 #[derive(Default, Clone)]
 pub struct Out {
@@ -196,6 +225,9 @@ pub struct Out {
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,
     pub sprites: Vec<Sprite>,
+    pub pieces: Vec<Piece>,
+    /// What is chosen in a list; its colour pours from one to the next.
+    pub flow: Option<(Rect, f32)>,
     pub drops: Option<Drops>,
     pub wave: Option<(Rect, Color)>,
     pub thumbs: Vec<(isize, Rect)>,
@@ -277,6 +309,18 @@ impl<'a, 'p> Ui<'a, 'p> {
         if v > 0.0 {
             self.p.fill(rect(r.x, r.y, (r.w * v.min(1.0)).max(r.h), r.h), q, col);
         }
+    }
+    /// How far the colour of a level goes, and the knob at its end.
+    pub fn level_parts(b: Rect, v: f32) -> (Rect, Rect) {
+        const KNOB: f32 = 7.0;
+        let x = b.x + KNOB + (b.w - KNOB * 2.0) * v.clamp(0.0, 1.0);
+        (rect(b.x, b.y, x - b.x, b.h), rect(x - KNOB, b.cy() - KNOB, KNOB * 2.0, KNOB * 2.0))
+    }
+    pub fn level(&self, b: Rect, v: f32, tint: Option<Color>) {
+        let (fill, knob) = Self::level_parts(b, v);
+        let [a, k] = level_colors(&self.c, tint);
+        self.p.fill(fill, b.h / 2.0, a);
+        self.p.circle(knob.cx(), knob.cy(), knob.w / 2.0, k);
     }
     /// What a slider or a switch is held by.
     pub fn knob(&self, x: f32, y: f32, radius: f32, col: Color) {
@@ -502,6 +546,16 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
                 }
             }
         }
+        Drawn::Art(b, cover) => {
+            // The small ones follow the round corner of their card.
+            let round = if r.h < 60.0 { r.h * 0.29 } else { r.h * 0.125 };
+            if *cover {
+                p.image(b, r, round, 1.0);
+            } else {
+                p.fill(r, round, c.track);
+                p.image_fit(b, r.center(r.w * 0.5, r.h * 0.5), 1.0);
+            }
+        }
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
         Drawn::Words(name, w, more) => {
@@ -532,4 +586,9 @@ pub fn bytes(n: u64) -> String {
     };
     let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { format!("{v:.1}") };
     format!("{} {}", if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s }, smooth_core::i18n::tr(u))
+}
+/// The colour in a level, and of what it is held by.
+pub fn level_colors(c: &Palette, tint: Option<Color>) -> [Color; 2] {
+    let col = tint.unwrap_or(c.accent);
+    [col, if c.blur > 0.0 { Color::WHITE } else { col.mix(c.text, 0.35) }]
 }

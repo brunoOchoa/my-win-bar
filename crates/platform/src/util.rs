@@ -4,6 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Security::Cryptography::CRYPT_INTEGER_BLOB;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::Threading::*;
@@ -407,10 +408,38 @@ pub fn process_path(pid: u32) -> Option<String> {
 }
 /// SHA-256 in small hexadecimal letters; empty if Windows cannot say.
 pub fn sha256(b: &[u8]) -> String {
+    digest(b).iter().flatten().map(|b| format!("{b:02x}")).collect()
+}
+pub fn digest(b: &[u8]) -> Option<[u8; 32]> {
     use windows::Win32::Security::Cryptography::*;
     let mut sum = [0u8; 32];
-    let ok = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, b, &mut sum) }.is_ok();
-    sum.iter().filter(|_| ok).map(|b| format!("{b:02x}")).collect()
+    unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, b, &mut sum) }.is_ok().then_some(sum)
+}
+/// Bytes nobody can guess.
+pub fn random<const N: usize>() -> Option<[u8; N]> {
+    use windows::Win32::Security::Cryptography::*;
+    let mut b = [0u8; N];
+    unsafe { BCryptGenRandom(None, &mut b, BCRYPT_USE_SYSTEM_PREFERRED_RNG) }.is_ok().then_some(b)
+}
+/// Make it unreadable for everybody but this user of this PC.
+pub fn lock(plain: &[u8]) -> Option<Vec<u8>> {
+    use windows::Win32::Security::Cryptography::*;
+    sealed(plain, |i, o| unsafe { CryptProtectData(i, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, o) })
+}
+pub fn unlock(locked: &[u8]) -> Option<Vec<u8>> {
+    use windows::Win32::Security::Cryptography::*;
+    sealed(locked, |i, o| unsafe { CryptUnprotectData(i, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, o) })
+}
+fn sealed(b: &[u8], f: impl Fn(*const CRYPT_INTEGER_BLOB, *mut CRYPT_INTEGER_BLOB) -> windows::core::Result<()>) -> Option<Vec<u8>> {
+    let from = CRYPT_INTEGER_BLOB { cbData: b.len() as u32, pbData: b.as_ptr() as *mut u8 };
+    let mut to = CRYPT_INTEGER_BLOB::default();
+    f(&from, &mut to).ok()?;
+    // SAFETY: Windows has filled `to` with memory of its own, which is ours to free.
+    unsafe {
+        let out = std::slice::from_raw_parts(to.pbData, to.cbData as usize).to_vec();
+        let _ = windows::Win32::Foundation::LocalFree(Some(windows::Win32::Foundation::HLOCAL(to.pbData as _)));
+        Some(out)
+    }
 }
 pub fn file_stem(path: &str) -> String {
     std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
@@ -504,6 +533,11 @@ mod tests {
     }
     #[test]
     fn sums() {
+        let locked = super::lock(b"a secret").unwrap();
+        assert!(!locked.windows(8).any(|w| w == b"a secret"));
+        assert_eq!(super::unlock(&locked).unwrap(), b"a secret");
+        assert_eq!(super::unlock(b"nonsense"), None);
+        assert_ne!(super::random::<16>().unwrap(), super::random::<16>().unwrap());
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     }
 }

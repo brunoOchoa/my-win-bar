@@ -297,6 +297,10 @@ pub struct Feeds {
     pub clipboard: bool,
     /// Ask Stremio's catalogue for the poster of what plays in Stremio, which does not hand it out.
     pub posters: bool,
+    /// The Client ID of the user's own app at Spotify. Not a secret; what is one lies encrypted beside this file.
+    pub spotify: String,
+    /// Show what comes next in Spotify.
+    pub queue: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -430,7 +434,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true, posters: true }
+        Self { github: String::new(), calendars: vec![], clipboard: true, posters: true, spotify: String::new(), queue: true }
     }
 }
 

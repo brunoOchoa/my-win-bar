@@ -3,6 +3,7 @@ pub mod bar;
 pub mod clips;
 pub mod desk;
 pub mod home;
+pub mod media;
 pub mod menu;
 pub mod quick;
 pub mod settings;
@@ -52,6 +53,7 @@ pub fn title(st: &State, w: &What) -> String {
     use smooth_core::i18n::tr;
     match w {
         What::Home => tr("Home").into(),
+        What::Media => tr("Music").into(),
         What::Start => tr("Start").into(),
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
@@ -90,7 +92,8 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
-        What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
+        What::Media => MEDIA | PLAYERS | SOUND | ICONS | APPS | VIEW,
+        What::Home => TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
@@ -169,6 +172,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Island(i) => bar::size(st, sh, ctx, *i),
         What::Widget(smooth_core::config::Island::Ai) if st.told.is_some() => widgets::told_size(st, sh),
         What::Home => home::size(st, ctx),
+        What::Media => media::size(st, ctx),
         What::Start => start::size(st, ctx),
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
@@ -222,6 +226,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
     match w {
         What::Island(i) => bar::draw(ui, *i),
         What::Home => home::draw(ui),
+        What::Media => media::draw(ui),
         What::Start => start::draw(ui),
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
@@ -423,9 +428,26 @@ fn note(ui: &mut Ui, id: u32, front: bool) {
 }
 
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.
+/// One of the pieces a list has declared, alone on its own ground.
+pub fn piece(ui: &mut Ui, w: &What, key: &str) {
+    match w {
+        What::Quick(_) => quick::piece(ui, key),
+        What::Media => media::piece(ui, key),
+        _ => {}
+    }
+}
+/// Its list changes while one looks at it, and does so piece by piece.
+pub fn lives(w: &What) -> bool {
+    matches!(w, What::Quick(Quick::Sound | Quick::Main) | What::Media)
+}
+/// What is in it hangs on its upper edge, as it gets higher and lower while it is open.
+pub fn hangs(w: &What) -> bool {
+    matches!(w, What::Quick(Quick::Sound) | What::Media)
+}
 pub fn body(ui: &mut Ui, w: &What) {
     match w {
         What::Home => home::body(ui),
+        What::Media => media::body(ui),
         What::Start => start::body(ui),
         What::Clips => clips::body(ui),
         What::Quick(q) => quick::body(ui, *q),

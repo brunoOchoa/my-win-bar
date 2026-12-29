@@ -66,7 +66,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + TITLE + list(tray(st).len().max(1))).min(500.0),
-        Quick::Sound => (PAD * 2.0 + TITLE + sound_height(st)).min(620.0),
+        Quick::Sound => (PAD * 2.0 + TITLE + sound_height(st)).min(760.0),
         Quick::Power => PAD * 2.0 + TITLE + if st.battery.is_some() { 64.0 } else { 0.0 } + if st.mode.is_some() { SECTION + CONTROL } else { 0.0 } + SECTION + list(st.plans.len()) + GAP + BUTTON,
     };
     (W, h.min(ctx.h - 24.0))
@@ -409,6 +409,20 @@ fn choice(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {
     ui.spot(r, label, FIELD, act).role = Role::Radio(on);
 }
 
+/// One of the outputs. The colour of the chosen one lies below, the sign on it: both move by themselves.
+fn output(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {
+    ui.plate(r, FIELD, ui.c.card);
+    let mut a = r.inset(INSET, 0.0);
+    if on {
+        ui.out.flow = Some((r, FIELD));
+        ui.out.pieces.push(Piece::new(CHOSEN.into(), a.cut_right(16.0).center(16.0, 16.0)));
+    }
+    ui.text(label, a, 13.0, 500, ui.c.text);
+    ui.spot(r, label, FIELD, act).role = Role::Radio(on);
+}
+const CHOSEN: &str = "chosen";
+const SILENCE: &str = "silence";
+
 pub fn body(ui: &mut Ui, q: Quick) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
@@ -476,7 +490,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 if i > 0 {
                     a.cut_top(GAP);
                 }
-                choice(ui, a.cut_top(CONTROL), &d.name, d.id == st.sound.device, Act::Output(d.id.clone()));
+                output(ui, a.cut_top(CONTROL), &d.name, d.id == st.sound.device, Act::Output(d.id.clone()));
             }
             ui.section(&mut a, tr("Apps"));
             sessions(ui, a);
@@ -490,38 +504,59 @@ fn session_height(st: &State) -> f32 {
     st.sound.sessions.len().max(1) as f32 * APP
 }
 
-/// Half of what the volume of an app is held by.
-const KNOB: f32 = 7.0;
-
+fn app(st: &State, s: &smooth_platform::audio::Session) -> String {
+    if s.exe.is_empty() {
+        tr("System sounds").to_string()
+    } else {
+        st.app_name(&s.exe)
+    }
+}
+/// The parts of a row: the picture, what is written, and the line, all seen from its corner.
+fn row(w: f32) -> (Rect, Rect, Rect) {
+    let mut r = rect(0.0, 2.0, w, APP - 4.0);
+    let i = r.cut_left(32.0).center(30.0, 30.0);
+    r.cut_left(12.0);
+    (i, r.cut_top(24.0), r.cut_top(18.0))
+}
 fn sessions(ui: &mut Ui, mut a: Rect) {
-    let (st, c) = (ui.st, ui.c);
+    let st = ui.st;
     if st.sound.sessions.is_empty() {
-        ui.text(tr("Nothing is playing"), a.cut_top(CONTROL), 13.0, 400, c.faint);
+        ui.out.pieces.push(Piece::new(SILENCE.into(), a.cut_top(CONTROL)));
     }
     for s in &st.sound.sessions {
-        let mut r = a.cut_top(APP).inset(0.0, 2.0);
-        let name = if s.exe.is_empty() { tr("System sounds").to_string() } else { st.app_name(&s.exe) };
-        let i = r.cut_left(32.0).center(30.0, 30.0);
-        if s.exe.is_empty() {
-            ui.p.icon(g::SPEAKER, i, 18.0, c.dim);
-        } else {
-            ui.picture(&IconRef::App(s.exe.clone()), i);
-        }
-        ui.spot(i, &format!("{} {name}", if s.muted { tr("Unmute") } else { tr("Mute") }), 9.0, Act::MuteApp(s.exe.clone(), !s.muted)).role = Role::Toggle(s.muted);
-        r.cut_left(12.0);
-        let mut top = r.cut_top(24.0);
-        ui.right(&if s.muted { tr("Muted").to_string() } else { percent(s.volume) }, top.cut_right(64.0), 11.5, 400, c.dim);
-        ui.text(&name, top, 12.5, 600, c.text);
-        let line = r.cut_top(18.0);
+        let r = a.cut_top(APP);
+        let (i, _, line) = row(r.w);
+        let name = app(st, s);
+        ui.spot(i.offset(r.x, r.y), &format!("{} {name}", if s.muted { tr("Unmute") } else { tr("Mute") }), 9.0, Act::MuteApp(s.exe.clone(), !s.muted)).role = Role::Toggle(s.muted);
         let v = if s.muted { 0.0 } else { s.volume };
-        // The list is cut off at its sides: a little room for the soft edge of the knob, which ends where the line does.
-        let b = rect(line.x + 0.5, line.cy() - 3.0, line.w - 1.0, 6.0);
-        ui.tube(b, v.max(0.001), c.accent, c.track);
-        ui.knob(b.x + KNOB + (b.w - KNOB * 2.0) * v, b.cy(), KNOB, c.accent.mix(c.text, 0.35));
-        let s = ui.spot(line, &name, 0.0, Act::Slide(Slide::App(s.exe.clone())));
-        s.role = Role::Slider;
-        s.glow = None;
-        s.value = v;
+        let x = ui.spot(line.offset(r.x, r.y), &name, 0.0, Act::Slide(Slide::App(s.exe.clone())));
+        x.role = Role::Slider;
+        x.glow = None;
+        x.value = v;
+        ui.out.pieces.push(Piece { level: Some((tube(line), v)), ..Piece::new(format!("app:{}", s.exe), r) });
+    }
+}
+/// The list is cut off at its sides: a little room for the soft edge of the knob, which ends where the line does.
+fn tube(line: Rect) -> Rect {
+    rect(line.x + 0.5, line.cy() - 3.0, line.w - 1.0, 6.0)
+}
+pub fn piece(ui: &mut Ui, key: &str) {
+    let (st, c, a) = (ui.st, ui.c, ui.p.area());
+    match key {
+        CHOSEN => ui.p.icon(g::CHECK, a, 13.0, c.accent),
+        SILENCE => ui.text(tr("Nothing is playing"), a, 13.0, 400, c.faint),
+        _ => {
+            let Some(s) = key.strip_prefix("app:").and_then(|e| st.sound.sessions.iter().find(|s| s.exe == e)) else { return };
+            let (i, mut top, line) = row(a.w);
+            if s.exe.is_empty() {
+                ui.p.icon(g::SPEAKER, i, 18.0, c.dim);
+            } else {
+                ui.picture(&IconRef::App(s.exe.clone()), i);
+            }
+            ui.right(&if s.muted { tr("Muted").to_string() } else { percent(s.volume) }, top.cut_right(64.0), 11.5, 400, c.dim);
+            ui.text(&app(st, s), top, 12.5, 600, c.text);
+            ui.p.fill(tube(line), 3.0, c.track);
+        }
     }
 }
 

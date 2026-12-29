@@ -12,7 +12,7 @@ use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, media, net, notify, power, spotify, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
 
@@ -69,6 +69,7 @@ impl App {
             Act::Close => self.close(true),
 
             Act::App(id) => self.app(&id, at.monitor),
+            Act::Front(id) => self.show(&id),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::Launch(id) => self.launch(id, false),
             Act::Admin(id) => self.launch(id, true),
@@ -410,6 +411,20 @@ impl App {
                 self.close(false);
                 util::thread("open", move || util::reveal(&p));
             }
+            Act::Spotify(false) => {
+                let _ = self.to.spotify.send(spotify::Cmd::Disconnect);
+            }
+            Act::Spotify(true) => {
+                self.commit_field();
+                match smooth_core::spotify::client(&self.st.cfg.feeds.spotify) {
+                    Some(id) if !self.run.hands_off => {
+                        let words = tr("Done. You can close this page.").to_string();
+                        let _ = self.to.spotify.send(spotify::Cmd::Connect(id, words));
+                    }
+                    Some(_) => {}
+                    None => self.say("Spotify", tr("Paste the Client ID first: 32 letters and digits")),
+                }
+            }
             Act::Copy(t) => {
                 if self.copy(&t) {
                     self.close(true);
@@ -728,7 +743,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::Spotify => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -738,6 +753,7 @@ impl App {
         match f {
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
+            Field::Spotify => self.set(|c| c.feeds.spotify = t),
             Field::Github => {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();

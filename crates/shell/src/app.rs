@@ -24,7 +24,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
+use smooth_platform::{audio, keys, media, net, notify, power, spotify, taskbar, tray, util, wins};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -66,6 +66,10 @@ pub enum Tick {
     Land,
     /// What is being dragged hangs straight again.
     Level,
+    /// What sounds has changed while its panel was opening.
+    Sound,
+    /// The same for the songs that follow.
+    Queue,
     Reveal,
     /// Is the window on the pointer still wanted there?
     Haul,
@@ -133,6 +137,7 @@ struct Passing {
 pub struct Services {
     pub audio: Sender<audio::Cmd>,
     pub media: Sender<media::Cmd>,
+    pub spotify: Sender<spotify::Cmd>,
     pub net: Sender<net::Cmd>,
     /// While something needs them.
     pub notes: Option<Sender<notify::Cmd>>,
@@ -187,6 +192,11 @@ pub struct App {
     asked: HashMap<String, Instant>,
     /// Sessions that began to wait while the user looked at their window.
     looked: Vec<String>,
+    /// Until when the panel of the sound drips out, and what was heard meanwhile.
+    pouring: Instant,
+    /// What follows in Spotify, heard of while the panel was still dripping out.
+    queue: Option<Vec<spotify::Next>>,
+    sound: Option<os::audio::Sound>,
     pub heard: jobs::Heard,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
@@ -284,8 +294,10 @@ impl App {
         // What nobody was there to hear.
         let _ = std::fs::remove_dir_all(crate::jobs::claude_news());
         st.autostart = crate::install::autostart();
+        st.spotify = spotify::known();
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
+            spotify: spotify::start(link.post(Msg::Spotify)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
             net: net::start(link.post(Msg::Net)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
@@ -316,6 +328,9 @@ impl App {
             agents_at: None,
             asked: HashMap::new(),
             looked: vec![],
+            pouring: Instant::now(),
+            sound: None,
+            queue: None,
             heard: jobs::Heard { windows: store::load(&jobs::claude_models()), ..Default::default() },
             hover: None,
             pointer: None,
@@ -537,13 +552,13 @@ impl App {
             self.cancel(Tick::Stats);
         }
         // The second hand: a running timer, or a song that is being looked at.
-        let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
+        let watched = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Media);
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
             let ms = left.subsec_millis() as u64 + 2;
             self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
-        } else if home && playing {
+        } else if watched && playing {
             self.after(Tick::Second, 1000);
         }
         // When does what the pill shows run out?
@@ -589,7 +604,7 @@ impl App {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }
-                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
+                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Media) { topic::MEDIA } else { 0 };
             }
             Tick::Stats => {
                 let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
@@ -670,6 +685,16 @@ impl App {
                 if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
                     self.revealed = Some(s.m.id);
                     self.look_around();
+                }
+            }
+            Tick::Queue => {
+                if let Some(q) = self.queue.take() {
+                    self.message(Msg::Spotify(spotify::News::Queue(q)));
+                }
+            }
+            Tick::Sound => {
+                if let Some(s) = self.sound.take() {
+                    self.message(Msg::Sound(s));
                 }
             }
             Tick::Hop => self.hop(),
@@ -976,6 +1001,10 @@ impl App {
         match m {
             Msg::Key(k) => self.key(k),
             Msg::Players(players) => {
+                for p in &players {
+                    st.keep_art(&p.app, &p.title, p.cover.as_ref());
+                }
+                st.arts.retain(|app, _| players.iter().any(|p| p.app == *app));
                 st.players = players;
                 self.dirty |= topic::PLAYERS;
             }
@@ -990,9 +1019,52 @@ impl App {
                     }
                     None => st.cover = None,
                 }
+                if let Some(t) = &t {
+                    st.keep_art(&t.app, &t.title, t.cover.as_ref());
+                }
+                // In another order something else follows.
+                let sort = |t: Option<&media::Track>| t.map(|t| (t.app.clone(), t.title.clone(), t.shuffle, t.repeat));
+                let turned = sort(st.track.as_ref()) != sort(t.as_ref());
                 st.track = t;
+                st.moved_on();
                 self.dirty |= topic::MEDIA;
                 self.poster();
+                if turned && self.panel() == Some(&What::Media) {
+                    self.ask_queue();
+                }
+            }
+            Msg::Spotify(spotify::News::State(s)) => {
+                let fresh = s == spotify::State::On && st.spotify != s;
+                // The settings have closed behind the browser, so the news has to come to the pill.
+                let word = match s {
+                    _ if st.spotify != spotify::State::Waiting => "",
+                    spotify::State::On => tr("Connected"),
+                    spotify::State::Refused => tr("You did not allow it"),
+                    spotify::State::Failed => tr("That did not work"),
+                    _ => "",
+                };
+                if st.spotify != s {
+                    st.spotify = s;
+                    self.dirty |= topic::PLAYERS | topic::VIEW;
+                }
+                if fresh {
+                    self.ask_queue();
+                }
+                if !word.is_empty() {
+                    self.say("Spotify", word);
+                }
+            }
+            Msg::Spotify(spotify::News::Queue(q)) => {
+                let now = Instant::now();
+                if self.pouring > now && st.queue.len() != q.len() {
+                    let rest = self.pouring - now;
+                    self.queue = Some(q);
+                    self.later(Tick::Queue, rest.as_millis() as u64 + 1);
+                } else {
+                    st.follow(q);
+                    st.moved_on();
+                    self.dirty |= topic::PLAYERS;
+                }
             }
             Msg::Levels(v) => {
                 let playing = st.track.as_ref().is_some_and(|t| t.playing);
@@ -1006,7 +1078,13 @@ impl App {
             Msg::Sound(s) => {
                 // While a slider is being dragged it knows better.
                 let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
-                if !mine && st.sound != s {
+                // The panel is still dripping out. Another height would cut that short.
+                let now = Instant::now();
+                if self.pouring > now && st.sound.sessions.len() != s.sessions.len() {
+                    let rest = self.pouring - now;
+                    self.sound = Some(s);
+                    self.later(Tick::Sound, rest.as_millis() as u64 + 1);
+                } else if !mine && st.sound != s {
                     let turned = st.sound.device == s.device && (st.sound.volume, st.sound.muted) != (s.volume, s.muted);
                     st.sound = s;
                     self.dirty |= topic::SOUND;
@@ -1805,9 +1883,13 @@ impl App {
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
         self.st.mixer = false;
-        let watch = matches!(w, What::Quick(Quick::Sound));
+        let watch = matches!(w, What::Quick(Quick::Sound) | What::Media);
+        if watch {
+            self.pouring = Instant::now() + self.motion.drip(false);
+        }
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
+            What::Media => self.ask_queue(),
             What::Start => {
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.hits, self.st.results, self.st.selected) = (vec![], vec![], 0);
@@ -1863,7 +1945,7 @@ impl App {
             }
             What::Settings(_) => {
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github), (Field::Spotify, &c.feeds.spotify)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();
@@ -1995,15 +2077,24 @@ impl App {
             self.stack(n, self.st.cfg.alerts.seconds);
         }
     }
+    /// What comes next, if somebody can see it.
+    fn ask_queue(&mut self) {
+        let st = &self.st;
+        if let Some(t) = st.on_spotify().filter(|_| st.cfg.feeds.queue && st.spotify == spotify::State::On && !self.run.hands_off) {
+            let _ = self.to.spotify.send(spotify::Cmd::Queue(t.title.clone()));
+        }
+    }
     /// Stremio tells what it plays without a picture, but its catalogue has one.
     fn poster(&mut self) {
         let st = &mut self.st;
-        let Some(t) = st.track.as_ref().filter(|t| t.cover.is_none() && t.app.to_lowercase().contains("stremio")) else { return };
+        let Some(t) = st.track.clone().filter(|t| t.cover.is_none() && t.app.to_lowercase().contains("stremio")) else { return };
         let (name, series) = smooth_core::feeds::show(&t.title);
         match &st.poster {
             Some((n, Some(p))) if *n == name => {
                 let tint = smooth_core::color::accent(&p.rgba());
+                let p = p.clone();
                 st.cover = Some((p.clone(), Bitmap::new(p.w, p.h, p.bgra.clone()), tint));
+                st.keep_art(&t.app, &t.title, Some(&p));
                 self.dirty |= topic::MEDIA;
             }
             // It has none, or the answer is still on its way.

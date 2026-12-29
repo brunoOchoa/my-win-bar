@@ -26,6 +26,8 @@ use std::time::{Duration, Instant};
 pub enum What {
     Island(Island),
     Home,
+    /// What is playing.
+    Media,
     Start,
     Code,
     /// What was copied, to choose from.
@@ -50,6 +52,17 @@ pub enum What {
     Welcome(u8),
 }
 
+/// A song that is still to come.
+pub struct Upcoming {
+    pub next: os::spotify::Next,
+    pub picture: Option<Rc<Bitmap>>,
+}
+/// A cover, and what it is of.
+pub struct Art {
+    pub title: String,
+    pub source: Arc<Pixels>,
+    pub picture: Rc<Bitmap>,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quick {
     Main,
@@ -88,11 +101,12 @@ pub enum Page {
     Keys,
     Ai,
     Feeds,
+    Music,
     Privacy,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Music, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -112,6 +126,7 @@ pub enum Field {
     WifiPassword,
     Town,
     Github,
+    Spotify,
     Calendar,
     /// A file or address with limits.
     Limits,
@@ -160,6 +175,8 @@ pub enum Act {
     Toggle(What),
     Close,
     App(String),
+    /// Bring it to the front, or start it. Unlike a click on its button this never puts it away.
+    Front(String),
     Windows(String),
     Launch(String),
     Admin(String),
@@ -244,6 +261,8 @@ pub enum Act {
     Url(String),
     Reveal(String),
     Copy(String),
+    /// Sign in to Spotify, or forget it again.
+    Spotify(bool),
     Town(Town),
     Set(Change),
     Autostart(bool),
@@ -455,6 +474,11 @@ pub struct State {
     pub track: Option<os::media::Track>,
     pub players: Vec<os::media::Player>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
+    pub spotify: os::spotify::State,
+    /// What follows in Spotify.
+    pub queue: Vec<Upcoming>,
+    /// The cover of each player, by app, with the name of what it is the cover of.
+    pub arts: HashMap<String, Art>,
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
     pub mixer: bool,
@@ -580,6 +604,9 @@ impl State {
             track: None,
             players: vec![],
             cover: None,
+            arts: HashMap::new(),
+            spotify: Default::default(),
+            queue: vec![],
             levels: Default::default(),
             sound: Default::default(),
             mixer: false,
@@ -731,6 +758,46 @@ impl State {
             all
         } else {
             own
+        }
+    }
+    /// What plays, if it comes from Spotify.
+    pub fn on_spotify(&self) -> Option<&os::media::Track> {
+        self.track.as_ref().filter(|t| t.app.to_lowercase().contains("spotify"))
+    }
+    /// Take over the songs that follow. Pictures already there are not made again.
+    pub fn follow(&mut self, list: Vec<os::spotify::Next>) {
+        let old = std::mem::take(&mut self.queue);
+        let picture = |p: &Arc<Pixels>| {
+            let same = old.iter().find(|o| o.next.cover.as_ref().is_some_and(|c| Arc::ptr_eq(c, p))).and_then(|o| o.picture.clone());
+            same.unwrap_or_else(|| Bitmap::new(p.w, p.h, p.bgra.clone()))
+        };
+        self.queue = list.into_iter().map(|next| Upcoming { picture: next.cover.as_ref().map(picture), next }).collect();
+    }
+    /// Another song plays: those up to it are over.
+    pub fn moved_on(&mut self) {
+        let Some((app, title, bare)) = self.on_spotify().map(|t| (t.app.clone(), t.title.clone(), t.cover.is_none())) else { return };
+        if let Some(i) = self.queue.iter().position(|u| u.next.song.title == title) {
+            let cover = self.queue[i].next.cover.clone().filter(|_| bare);
+            self.queue.drain(..=i);
+            if cover.is_some() {
+                self.keep_art(&app, &title, cover.as_ref());
+            }
+        }
+    }
+    pub fn art(&self, app: &str, title: &str) -> Option<Rc<Bitmap>> {
+        self.arts.get(app).filter(|a| a.title == title).map(|a| a.picture.clone())
+    }
+    /// Keep the cover of a player. Without one it keeps what it had, as long as it plays the same.
+    pub fn keep_art(&mut self, app: &str, title: &str, p: Option<&Arc<Pixels>>) {
+        match p {
+            Some(p) if self.arts.get(app).is_some_and(|a| Arc::ptr_eq(&a.source, p)) => self.arts.get_mut(app).unwrap().title = title.into(),
+            Some(p) => {
+                self.arts.insert(app.into(), Art { title: title.into(), source: p.clone(), picture: Bitmap::new(p.w, p.h, p.bgra.clone()) });
+            }
+            None if self.arts.get(app).is_some_and(|a| a.title != title) => {
+                self.arts.remove(app);
+            }
+            None => {}
         }
     }
     pub fn pill(&self) -> Pill {

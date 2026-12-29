@@ -263,10 +263,66 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "switcher" => What::Switcher,
+        "media" | "media-film" | "media-none" | "media-spotify" | "media-queue" => {
+            let more = |key, app: &str, title: &str, artist: &str| os::media::Player {
+                key,
+                app: app.into(),
+                title: title.into(),
+                artist: artist.into(),
+                cover: None,
+                playing: key == 2,
+                can_play_pause: true,
+                can_prev: true,
+                can_next: true,
+            };
+            st.players = vec![more(1, "MSEdge", "Northern Lights", "The Quiet Hours"), more(2, "Notes", "A walk along the pier", "Harbour Radio"), more(3, "Weather", "Tides, explained", "")];
+            let t = st.track.as_mut()?;
+            match name {
+                "media-film" => {
+                    (t.title, t.artist, t.album, t.duration, t.position) = ("The Lighthouse Keeper and the Long Winter".into(), String::new(), String::new(), 8497.0, 1754.0);
+                    (t.can_next, t.can_prev, t.shuffle, t.repeat) = (false, false, None, None);
+                    st.players.truncate(1);
+                }
+                "media-spotify" => t.app = "Spotify.exe".into(),
+                "media-queue" => {
+                    t.app = "Spotify.exe".into();
+                    st.spotify = os::spotify::State::On;
+                    let cover = st.cover.as_ref().map(|c| c.0.clone());
+                    let song = |title: &str, artist: &str| os::spotify::Next { song: smooth_core::spotify::Song { title: title.into(), artist: artist.into(), cover: None }, cover: cover.clone() };
+                    st.follow(vec![
+                        song("Low Tide", "The Quiet Hours"),
+                        song("Paper Boats and Other Things We Sent Away", "Harbour Radio, Ada"),
+                        song("Lanterns", "The Quiet Hours"),
+                        song("Salt", "Mira"),
+                    ]);
+                    st.players.truncate(2);
+                }
+                "media-none" => st.track = None,
+                _ => {}
+            }
+            let (app, title) = st.track.as_ref().map(|t| (t.app.clone(), t.title.clone())).unwrap_or_default();
+            if let Some(p) = st.cover.as_ref().map(|c| c.0.clone()) {
+                st.keep_art(&app, &title, Some(&p));
+                st.keep_art("Notes", "A walk along the pier", Some(&p));
+            }
+            st.sound.sessions.push(os::audio::Session { exe: r"C:\Apps\msedge.exe".into(), volume: 0.7, muted: false, playing: true });
+            st.sound.sessions.push(os::audio::Session { exe: r"C:\Apps\Spotify.exe".into(), volume: 0.7, muted: false, playing: true });
+            What::Media
+        }
         "windows" => What::Windows("Notes".into()),
         "media-preview" | "media-paused" => {
             let id = "MSEdge";
-            st.players.push(os::media::Player { key: 1, app: id.into(), playing: name == "media-preview", can_play_pause: true, can_prev: true, can_next: true });
+            st.players.push(os::media::Player {
+                key: 1,
+                app: id.into(),
+                title: String::new(),
+                artist: String::new(),
+                cover: None,
+                playing: name == "media-preview",
+                can_play_pause: true,
+                can_prev: true,
+                can_next: true,
+            });
             st.owner.insert(401, id.into());
             st.wins.push(os::wins::Win { hwnd: 401, title: "Northern Lights – The Quiet Hours".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: true, monitor: 1 });
             What::Windows(id.into())
@@ -594,6 +650,19 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
                 let mut ui = Ui::new(p, st, ctx);
                 views::body(&mut ui, w);
                 let o = ui.out;
+                if let Some((r, q)) = o.flow {
+                    p.fill(r, q, st.pal.accent.alpha(0.24));
+                }
+                // On screen a ground lies below the list. Here it comes after it, which with so little colour is almost the same.
+                for i in &o.pieces {
+                    p.inner(i.r, |p| {
+                        let mut ui = Ui::new(p, st, ctx);
+                        views::piece(&mut ui, w, &i.key);
+                        if let Some((b, v)) = i.level {
+                            ui.level(b, v, i.tint);
+                        }
+                    });
+                }
                 if let Some((r, q)) = o.ring {
                     p.stroke(r, q, 2.0, st.pal.accent);
                 }
@@ -736,6 +805,7 @@ fn demo(skin: Skin, wall: Option<&str>, accent: Option<Color>) -> State {
         app: "MSEdge".into(),
         title: "Northern Lights".into(),
         artist: "The Quiet Hours".into(),
+        album: "Harbour Songs".into(),
         cover: Some(cover),
         playing: true,
         position: 83.0,
@@ -744,7 +814,8 @@ fn demo(skin: Skin, wall: Option<&str>, accent: Option<Color>) -> State {
         can_next: true,
         can_prev: true,
         can_seek: true,
-        sources: 2,
+        shuffle: Some(true),
+        repeat: Some(os::media::Repeat::All),
     });
     let dev = |id: &str, name: &str, h| os::audio::Device { id: id.into(), name: name.into(), headphones: h };
     let ses = |exe: &str, volume, muted| os::audio::Session { exe: exe.into(), volume, muted, playing: true };

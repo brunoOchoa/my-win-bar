@@ -1,5 +1,5 @@
-//! The pill's main panel: music, timer, things kept, the day.
-use super::bar::{greeting, music_color};
+//! The main panel: timer, things kept, the day.
+use super::bar::greeting;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
@@ -9,11 +9,10 @@ use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
 
 const W: f32 = 456.0;
-use super::{BUTTON, CARD, CONTROL, FIELD, GAP, INSET, PAD};
+use super::{BUTTON, CONTROL, FIELD, GAP, INSET, PAD};
 const LIST: f32 = 186.0;
-/// The greeting with the air below it, the music, and the timer.
+/// The greeting with the air below it, and the timer.
 const TOP: f32 = 50.0 + 12.0;
-const MUSIC: f32 = 116.0;
 const TIMER: f32 = BUTTON + INSET * 2.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
@@ -45,9 +44,6 @@ fn agenda_height(st: &State) -> f32 {
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let h = &st.cfg.home;
     let mut y = PAD + TOP;
-    if h.media && st.track.is_some() {
-        y += MUSIC + GAP;
-    }
     if h.timer {
         y += TIMER + GAP;
     }
@@ -83,10 +79,6 @@ pub fn draw(ui: &mut Ui) {
     ui.text(&greeting(st), rect(head.x, head.y + 2.0, head.w, 26.0), 19.0, 600, c.text);
     ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
-    if h.media && st.track.is_some() {
-        media(ui, a.cut_top(MUSIC));
-        a.cut_top(GAP);
-    }
     if h.timer {
         timer(ui, a.cut_top(TIMER));
         a.cut_top(GAP);
@@ -130,109 +122,6 @@ pub fn draw(ui: &mut Ui) {
     }
     if h.calendar {
         calendar(ui, a);
-    }
-}
-
-fn player_target(st: &State, source: &str) -> Option<Act> {
-    if source.is_empty() {
-        return None;
-    }
-    let windows = st.wins.iter().filter_map(|w| Some((st.owner.get(&w.hwnd)?.as_str(), w.aumid.as_str(), w.exe.as_str())));
-    if let Some(id) = smooth_core::tasks::media_owner(source, windows) {
-        return Some(Act::App(id.to_owned()));
-    }
-    let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
-    let idx = smooth_core::tasks::match_app(source, source, &apps)?;
-    Some(Act::Launch(st.apps[idx].id.clone()))
-}
-
-/// The app a player belongs to: players go by names of their own.
-pub fn player_app(st: &State, source: &str) -> String {
-    match player_target(st, source) {
-        Some(Act::App(id) | Act::Launch(id)) => id,
-        _ => source.into(),
-    }
-}
-
-fn media(ui: &mut Ui, r: Rect) {
-    let (st, c) = (ui.st, ui.c);
-    let Some(t) = &st.track else { return };
-    let tint = music_color(st);
-    let open = player_target(st, &t.app);
-    ui.p.fill_gradient(r, CARD, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
-    ui.edge(r, CARD);
-    let mut a = r.inset(INSET, INSET);
-    let cover = a.cut_left(MUSIC - INSET * 2.0);
-    match &st.cover {
-        Some(k) => ui.p.image(&k.1, cover, FIELD, 1.0),
-        None => {
-            ui.p.fill(cover, FIELD, c.track);
-            ui.picture(&IconRef::App(player_app(st, &t.app)), cover.center(44.0, 44.0));
-        }
-    }
-    if let Some(act) = &open {
-        let s = ui.spot(cover, tr("Open"), FIELD, act.clone());
-        s.detail = t.title.clone();
-    }
-    a.cut_left(INSET);
-    let mut top = a.cut_top(40.0);
-    if t.sources > 1 {
-        let b = top.cut_right(30.0);
-        ui.icon_button(rect(b.right() - 22.5, b.y - 5.0, 30.0, 30.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
-    }
-    let artist = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
-    ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
-    ui.text(artist, rect(top.x, top.y + 20.0, top.w, 18.0), 12.5, 400, c.dim);
-    if let Some(act) = open {
-        let tw = ui.p.measure(&t.title, 14.5, 600).max(ui.p.measure(artist, 12.5, 400));
-        let hit = rect(top.x - 4.0, top.y, (tw + 8.0).min(top.w + 4.0), top.h);
-        let s = ui.spot(hit, tr("Open"), 8.0, act);
-        s.detail = t.title.clone();
-    }
-    let mut keys = a.cut_bottom(32.0);
-    let now = t.now();
-    if t.duration > 0.0 {
-        let line = rect(a.x, a.y + 1.0, a.w, 14.0);
-        let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
-        let v = (now / t.duration) as f32;
-        ui.tube(bar, v.max(0.001), tint, c.track);
-        if t.can_seek {
-            ui.knob(bar.x + bar.w * v, bar.cy(), 5.0, tint.mix(c.text, 0.3));
-            let s = ui.spot(line, tr("Position"), 0.0, Act::Slide(Slide::Seek));
-            s.role = Role::Slider;
-            s.glow = None;
-            s.value = v;
-        }
-        let w = 56.0;
-        ui.text(&countdown(now as i64), keys.cut_left(w), 11.5, 400, c.dim);
-        ui.right(&countdown(t.duration as i64), keys.cut_right(w), 11.5, 400, c.dim);
-    }
-    use smooth_platform::media::Cmd;
-    transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
-}
-
-pub(super) fn transport_keys(
-    ui: &mut Ui,
-    keys: Rect,
-    playing: bool,
-    prev: Option<smooth_platform::media::Cmd>,
-    toggle: Option<smooth_platform::media::Cmd>,
-    next: Option<smooth_platform::media::Cmd>,
-) {
-    let c = ui.c;
-    let m = keys.center(128.0, 32.0);
-    let [p, k, n] = [0.0, 48.0, 96.0].map(|x| rect(m.x + x, m.y, 32.0, 32.0));
-    if let Some(cmd) = prev {
-        ui.icon_button(p, g::PREV, tr("Previous"), Act::Media(cmd));
-    }
-    if let Some(cmd) = toggle {
-        ui.p.circle(k.cx(), k.cy(), 16.0, c.text);
-        let ink = if c.dark { smooth_core::color::rgb(0x111114) } else { smooth_core::color::Color::WHITE };
-        ui.p.icon(if playing { g::PAUSE } else { g::PLAY }, k, 14.0, ink);
-        ui.spot(k, if playing { tr("Pause") } else { tr("Play") }, 16.0, Act::Media(cmd));
-    }
-    if let Some(cmd) = next {
-        ui.icon_button(n, g::NEXT, tr("Next"), Act::Media(cmd));
     }
 }
 

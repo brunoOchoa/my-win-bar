@@ -71,6 +71,14 @@ fn network_answers() {
 }
 
 #[test]
+fn spotify_answers() {
+    let song = r#"{"name":"Two","artists":[{"name":"A"}],"album":{"images":[{"url":"https://i/300","width":300}]}}"#;
+    feed(&[&format!(r#"{{"currently_playing":{song},"queue":[{song},{song}]}}"#)], |t| drop(spotify::queue(t)));
+    feed(&[r#"{"access_token":"a","refresh_token":"b","expires_in":3600}"#, r#"{"error":"invalid_grant"}"#], |t| drop((spotify::tokens(t), spotify::is_over(t))));
+    feed(&["GET /spotify?code=a%2Bb&state=s HTTP/1.1"], |t| drop(spotify::came_back(t, "s")));
+}
+
+#[test]
 fn releases() {
     feed(
         &[

@@ -4,7 +4,7 @@ use crate::state::{Field, State, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Drops, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
-use smooth_compose::goo::Buds;
+use smooth_compose::goo::{Buds, Flow};
 use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
@@ -29,6 +29,10 @@ pub struct Cx<'a> {
     pub lens: &'a Lens,
 }
 
+/// The parts of a level are too thin for whole pixels: they would jump along it.
+fn level_px(r: Rect, k: f32) -> Rect {
+    rect(r.x * k, r.y * k, r.w * k, r.h * k)
+}
 const TILE: f32 = 480.0;
 /// Where strip `i` begins and how high it is. It ends on a whole pixel, or two strips would share one,
 /// and what is translucent would show a line there.
@@ -75,6 +79,24 @@ struct Body {
     total: f32,
     scroll: f32,
     out: Out,
+    /// Below the strips: what pours from one row to another.
+    under: ContainerVisual,
+    flow: Option<Flow>,
+    pieces: HashMap<String, Lively>,
+    gone: Vec<(ContainerVisual, Instant)>,
+    /// Where it was last touched, on the list.
+    touched: Option<(f32, f32)>,
+    /// How high its place has been. What leaves may still be seen below it.
+    tall: f32,
+    fitted: bool,
+}
+/// A [`crate::ui::Piece`] on screen.
+struct Lively {
+    holder: ContainerVisual,
+    layer: Layer,
+    level: Option<[Frame; 2]>,
+    tint: Option<Color>,
+    r: Rect,
 }
 
 impl Body {
@@ -89,13 +111,196 @@ impl Body {
         let scroller = c.CreateContainerVisual()?;
         clip.Children()?.InsertAtTop(&scroller)?;
         let hover = Frame::new(cx.gfx, (a.w, total * k), 0.0, cx.st.pal.glow)?;
+        let under = c.CreateContainerVisual()?;
+        scroller.Children()?.InsertAtBottom(&under)?;
         scroller.Children()?.InsertAtTop(&hover.visual)?;
         let thumb = c.CreateSpriteVisual()?;
         thumb.SetBrush(&c.CreateColorBrushWithColor(smooth_compose::glass::ui_color(cx.st.pal.faint))?)?;
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
-        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default() })
+        Ok(Body {
+            clip,
+            scroller,
+            strips: BTreeMap::new(),
+            hover,
+            ring: None,
+            focus: None,
+            caret: None,
+            thumb,
+            area,
+            total,
+            scroll: 0.0,
+            out: Out::default(),
+            under,
+            flow: None,
+            pieces: HashMap::new(),
+            gone: vec![],
+            touched: None,
+            tall: area.h,
+            fitted: false,
+        })
+    }
+    /// The same list, now longer or shorter: everything in it stays what it is.
+    fn fit(&mut self, cx: &Cx, area: Rect, total: f32) -> Result<()> {
+        let k = cx.scale;
+        (self.area, self.total) = (area, total);
+        self.tall = if self.limit() > 0.0 { area.h } else { self.tall.max(area.h) };
+        let a = px(area, k);
+        self.clip.SetOffset(Vector3 { X: a.x, Y: a.y, Z: 0.0 })?;
+        self.clip.SetSize(Vector2 { X: a.w, Y: (self.tall * k).round() })?;
+        for f in [Some(&self.hover), self.ring.as_ref(), self.focus.as_ref()].into_iter().flatten() {
+            f.visual.SetSize(Vector2 { X: a.w, Y: total * k })?;
+        }
+        let to = self.scroll.clamp(0.0, self.limit());
+        if to != self.scroll {
+            self.scroll = to;
+            glide(&self.scroller, 0.0, -(to * k).round(), cx.motion.follow())?;
+        }
+        for (i, l) in &self.strips {
+            self.soften(cx, l, (strip(*i, total, k).0 * k).round())?;
+        }
+        self.fitted = true;
+        self.mark(k, None)
+    }
+    /// What scrolls fades at the edges of its place.
+    fn soften(&self, cx: &Cx, l: &Layer, y: f32) -> Result<()> {
+        let k = cx.scale;
+        if self.limit() > 0.0 {
+            soft_edges(cx.gfx, l, &self.scroller.cast()?, y, self.area.h * k, self.total * k, 26.0 * k)
+        } else {
+            l.visual.SetBrush(l.brush())
+        }
+    }
+    /// The colour of what is chosen runs to the next, from where that was touched.
+    fn pour(&mut self, cx: &Cx) -> Result<()> {
+        let k = cx.scale;
+        let Some((r, q)) = self.out.flow else {
+            if let Some(f) = self.flow.take() {
+                self.under.Children()?.Remove(&f.visual)?;
+            }
+            return Ok(());
+        };
+        let to = px(r, k);
+        if self.flow.is_none() {
+            let f = Flow::new(cx.gfx, to, q * k, cx.st.pal.panel().accent.alpha(0.24))?;
+            self.under.Children()?.InsertAtTop(&f.visual)?;
+            self.flow = Some(f);
+        }
+        let f = self.flow.as_ref().unwrap();
+        f.resize(self.area.w * k, self.total * k)?;
+        if f.at() != to {
+            let x = self.touched.take().filter(|t| r.contains(t.0, t.1)).map_or(r.cx(), |t| t.0);
+            f.go(cx.gfx, to, x * k, k, cx.motion.drip(false))?;
+        }
+        Ok(())
+    }
+    /// What lives by itself comes, moves and goes.
+    fn pieces(&mut self, cx: &Cx, w: &What, first: bool) -> Result<()> {
+        let (k, m) = (cx.scale, cx.motion);
+        let scrolls = self.limit() > 0.0;
+        let fitted = std::mem::take(&mut self.fitted);
+        let mut old = std::mem::take(&mut self.pieces);
+        let mut came = 0;
+        for p in self.out.pieces.clone() {
+            let r = px(p.r, k);
+            let was = old.remove(&p.key);
+            let fresh = was.is_none();
+            let mut l = match was {
+                Some(l) => l,
+                None => {
+                    let (holder, layer) = (cx.gfx.compositor.CreateContainerVisual()?, cx.gfx.layer()?);
+                    holder.Children()?.InsertAtTop(&layer.visual)?;
+                    if p.under {
+                        self.under.Children()?.InsertAtTop(&holder)?;
+                    } else {
+                        self.scroller.Children()?.InsertBelow(&holder, &self.hover.visual)?;
+                    }
+                    Lively { holder, layer, level: None, tint: p.tint, r }
+                }
+            };
+            l.holder.SetSize(Vector2 { X: r.w, Y: r.h })?;
+            l.layer.paint(p.r.w, p.r.h, k, |q| {
+                let mut ui = Ui::new(q, cx.st, cx.ctx);
+                views::piece(&mut ui, w, &p.key);
+                if let Some((b, v)) = p.level.filter(|_| scrolls) {
+                    ui.level(b, v, p.tint);
+                }
+            })?;
+            let moved = l.r != r;
+            if fitted || (fresh || moved) && scrolls {
+                self.soften(cx, &l.layer, r.y)?;
+            }
+            let comes = fresh && !first && !m.reduced;
+            // What scrolls fades at the edges, and only pictures can do that.
+            match p.level.filter(|_| !scrolls) {
+                Some((b, v)) => {
+                    let (fill, knob) = Ui::level_parts(b, v);
+                    let begin = l.level.is_none();
+                    if begin {
+                        let [a, c] = crate::ui::level_colors(&cx.st.pal.panel(), p.tint);
+                        let two = [Frame::new(cx.gfx, (r.w, r.h), 0.0, a)?, Frame::new(cx.gfx, (r.w, r.h), 0.0, c)?];
+                        for f in &two {
+                            l.holder.Children()?.InsertAtTop(&f.visual)?;
+                        }
+                        if comes {
+                            // It fills up as it arrives.
+                            let (f, n) = Ui::level_parts(b, 0.0);
+                            two[0].go(level_px(f, k), f.h / 2.0 * k, None, Duration::ZERO)?;
+                            two[1].go(level_px(n, k), n.h / 2.0 * k, None, Duration::ZERO)?;
+                        }
+                        l.level = Some(two);
+                    }
+                    let [f, n] = l.level.as_ref().unwrap();
+                    if l.tint != p.tint {
+                        l.tint = p.tint;
+                        for (f, col) in [f, n].into_iter().zip(crate::ui::level_colors(&cx.st.pal.panel(), p.tint)) {
+                            f.color(cx.gfx, col)?;
+                        }
+                    }
+                    let to = level_px(knob, k);
+                    // A hand on it is followed at once; a jump flows.
+                    let far = n.at().map_or(0.0, |a| (a.x - to.x).abs());
+                    let on = if comes { m.retreat() } else { m.retreat().filter(|_| far > 0.05 * b.w * k) };
+                    f.go(level_px(fill, k), fill.h / 2.0 * k, on, Duration::ZERO)?;
+                    n.go(to, knob.h / 2.0 * k, on, Duration::ZERO)?;
+                }
+                None => {
+                    for f in l.level.take().into_iter().flatten() {
+                        l.holder.Children()?.Remove(&f.visual)?;
+                    }
+                }
+            }
+            if fresh {
+                glide(&l.holder, r.x, r.y, None)?;
+                if comes && p.under {
+                    fade(&l.holder, Some(0.0), 1.0, m.content_in() * 2, Duration::ZERO)?;
+                } else if comes {
+                    // One after another they slip out from under what is above.
+                    let after = m.content_in().mul_f32(0.3 * (1.0 + came as f32).min(6.0));
+                    came += 1;
+                    go(&l.holder, h!("Offset.Y"), Some(r.y - 24.0 * k), r.y, m.panel(), after)?;
+                    fade(&l.holder, Some(0.0), 1.0, m.content_in() * 2, after)?;
+                }
+            } else if moved {
+                // As fast as the glass, or its edge would run over what is last.
+                glide(&l.holder, r.x, r.y, m.follow())?;
+            }
+            l.r = r;
+            self.pieces.insert(p.key, l);
+        }
+        let out = m.popover();
+        for (key, l) in old {
+            // A ground stays until the next one covers it.
+            let ground = key.starts_with("tint");
+            let out = if ground { m.content_in() * 2 } else { out };
+            if !ground {
+                go(&l.holder, h!("Offset.Y"), None, l.r.y - 14.0 * k, m.retreat(), Duration::ZERO)?;
+            }
+            fade(&l.holder, None, 0.0, out, Duration::ZERO)?;
+            self.gone.push((l.holder, Instant::now() + out));
+        }
+        Ok(())
     }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
         let k = cx.scale;
@@ -104,6 +309,7 @@ impl Body {
         let from = (((self.scroll - tile * 0.5) / tile).floor() as i32).clamp(0, last);
         let to = (((self.scroll + self.area.h + tile * 0.5) / tile).floor() as i32).clamp(0, last);
         let kids = self.scroller.Children()?;
+        let first = self.strips.is_empty();
         self.strips.retain(|i, l| {
             let keep = (from - !again as i32..=to + !again as i32).contains(i);
             if !keep {
@@ -132,11 +338,13 @@ impl Body {
             if fresh {
                 let top = (y * k).round();
                 l.visual.SetOffset(Vector3 { X: 0.0, Y: top, Z: 0.0 })?;
-                if self.limit() > 0.0 {
-                    soft_edges(cx.gfx, l, &self.scroller.cast()?, top, self.area.h * k, self.total * k, 26.0 * k)?;
-                }
-                kids.InsertAtBottom(&l.visual)?;
+                self.soften(cx, l, top)?;
+                kids.InsertAbove(&l.visual, &self.under)?;
             }
+        }
+        if again {
+            self.pour(cx)?;
+            self.pieces(cx, w, first)?;
         }
         match self.out.ring {
             Some((r, q)) => {
@@ -325,8 +533,13 @@ impl Page {
         let p = px(at, k);
         if (p.w, p.h) != (self.size.w, self.size.h) {
             self.size = p;
-            glass.pin(&self.root, p.w, p.h)?;
-            glass.pin(&self.above, p.w, p.h)?;
+            for v in [&self.root, &self.above] {
+                if views::hangs(w) {
+                    glass.hang(v, p.w, p.h)?;
+                } else {
+                    glass.pin(v, p.w, p.h)?;
+                }
+            }
             // These are as large as the page.
             for f in [self.hover.take(), self.ring.take(), self.focus.take()].into_iter().flatten() {
                 self.drop_part(&f.visual);
@@ -344,7 +557,12 @@ impl Page {
         self.drops(cx)?;
         match self.out.body {
             Some((area, total)) => {
-                if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
+                let other = self.body.as_ref().is_none_or(|b| b.area != area || b.total != total);
+                if let Some(b) = self.body.as_mut().filter(|b| !swap && views::lives(w) && b.area.w == area.w) {
+                    if other {
+                        b.fit(cx, area, total)?;
+                    }
+                } else if swap || other {
                     let was = self.body.take();
                     let mut b = Body::new(cx, &self.root, area, total)?;
                     if swap {
@@ -553,7 +771,7 @@ impl Page {
                     }
                     if fresh {
                         // It stands on the edge of the screen; the mark turns around its middle.
-                        let ground = if s.draw == Drawn::Mark { r.h / 2.0 } else { self.ground(cx, r.h) };
+                        let ground = if s.draw == Drawn::Mark || matches!(s.draw, Drawn::Art(..)) { r.h / 2.0 } else { self.ground(cx, r.h) };
                         l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
                     }
                     if fresh && s.magnify {
@@ -565,11 +783,22 @@ impl Page {
                     if self.held.as_deref() != Some(&s.key) {
                         glide(holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh))?;
                     }
+                    if matches!(s.draw, Drawn::Art(..)) && !fresh && live.sprite.r.w != s.r.w {
+                        // From one place to the other it grows or shrinks as it glides.
+                        l.visual.SetCenterPoint(Vector3::default())?;
+                        scale(&l.visual, Some(live.sprite.r.w / s.r.w), 1.0, cx.motion.follow(), Duration::ZERO)?;
+                    }
                     if fresh && !first {
-                        fade(holder, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
+                        // A cover waits until the glass has got to where it lies.
+                        let after = if matches!(s.draw, Drawn::Art(..)) { cx.motion.content_in().mul_f32(0.6) } else { Duration::ZERO };
+                        fade(holder, Some(0.0), 1.0, cx.motion.content_in(), after)?;
                         // Words would only be a blur.
-                        let from = if matches!(s.draw, Drawn::Words(..)) { 0.94 } else { 0.35 };
-                        scale(&l.visual, Some(from), 1.0, cx.motion.bounce(), Duration::ZERO)?;
+                        let from = match s.draw {
+                            Drawn::Words(..) => 0.94,
+                            Drawn::Art(..) => 0.86,
+                            _ => 0.35,
+                        };
+                        scale(&l.visual, Some(from), 1.0, cx.motion.bounce(), after)?;
                     }
                 }
             }
@@ -577,10 +806,13 @@ impl Page {
             self.sprites.insert(s.key.clone(), live);
         }
         let out = cx.motion.popover();
-        for (_, l) in old {
-            let v: Visual = match (&l.pic, &l.dot) {
+        for (_, s) in old {
+            let v: Visual = match (&s.pic, &s.dot) {
                 (Some((holder, l)), _) => {
-                    zoom(&l.visual, None, 0.4, out)?;
+                    // One cover fades into the next.
+                    if !matches!(s.sprite.draw, Drawn::Art(..)) {
+                        zoom(&l.visual, None, 0.4, out)?;
+                    }
                     holder.cast()?
                 }
                 (_, Some(d)) => d.visual.cast()?,
@@ -659,6 +891,9 @@ impl Page {
             f.squeeze(by, on)?;
         }
         let time = cx.motion.bloom();
+        if let (Some((x, y)), Some(b), Place::Body(_)) = (at, &mut self.body, p) {
+            b.touched = Some((x - b.area.x, y - b.area.y + b.scroll));
+        }
         let Some(((x, y), (r, q))) = at.zip(self.spot(p).and_then(|s| Some((s.r, s.glow?)))).filter(|_| !time.is_zero()) else { return Ok(()) };
         let c = cx.st.pal.glow;
         let light = c.alpha((c.a * 3.2).min(0.5));
@@ -837,7 +1072,18 @@ impl Page {
             }
             now < *t
         });
-        self.gone.iter().map(|g| g.2).min()
+        let mut next = self.gone.iter().map(|g| g.2).min();
+        if let Some(b) = &mut self.body {
+            let kids = b.scroller.Children().ok();
+            b.gone.retain(|(v, t)| {
+                if now >= *t {
+                    let _ = v.Parent().and_then(|p| p.Children()).or(kids.clone().ok_or(Error::empty())).map(|k| k.Remove(v));
+                }
+                now < *t
+            });
+            next = next.into_iter().chain(b.gone.iter().map(|g| g.1)).min();
+        }
+        next
     }
 }
 

@@ -31,6 +31,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
         Page::Ai => (g::BOLT, tr("AI limits")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
+        Page::Music => (g::MUSIC, tr("Music")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::About => (g::INFO, tr("About")),
     }
@@ -237,7 +238,6 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
             l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
             l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
-            l.toggle(tr("Posters for Stremio"), tr("Asks Stremio's catalogue for the name of what is playing"), cfg.feeds.posters, |c| c.feeds.posters ^= true);
             if !st.look.animations {
                 l.note(tr("Animation effects are switched off in Windows, so everything appears at once here too."));
             }
@@ -303,7 +303,6 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Home => {
             l.section(tr("What the pill opens"));
-            l.toggle(tr("Music"), "", cfg.home.media, |c| c.home.media ^= true);
             l.toggle(tr("Timer and focus"), "", cfg.home.timer, |c| c.home.timer ^= true);
             l.toggle(tr("Stash"), tr("Remembers what you copied"), cfg.home.stash, |c| c.home.stash ^= true);
             l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);
@@ -480,6 +479,31 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Accounts"));
             l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
         }
+        Page::Music => {
+            l.section("Spotify");
+            use smooth_core::spotify as talk;
+            use smooth_platform::spotify::State as Now;
+            l.toggle(tr("Show what comes next"), tr("In the music panel, for Spotify Premium"), cfg.feeds.queue, |c| c.feeds.queue ^= true);
+            if st.spotify == Now::On {
+                l.button(tr("Your account"), tr("Connected"), tr("Disconnect"), Act::Spotify(false));
+            } else if cfg.feeds.queue {
+                l.note(tr("Spotify only tells this to an app of your own, which you create once and for free. Tick “Web API” there and give it the address below."));
+                l.button(&format!("1. {}", tr("Create the app")), "developer.spotify.com", tr("Open"), Act::Url(talk::DASHBOARD.into()));
+                l.button("2. Redirect URI", &talk::redirect(talk::PORT), tr("Copy"), Act::Copy(talk::redirect(talk::PORT)));
+                l.field("3. Client ID", tr("Copy it from the page of your app"), Field::Spotify, "0123abcd…");
+                let (sub, label) = match st.spotify {
+                    Now::Waiting => (tr("Waiting for you in the browser…"), tr("Try again")),
+                    Now::Refused => (tr("You did not allow it"), tr("Try again")),
+                    Now::Failed => (tr("That did not work"), tr("Try again")),
+                    Now::Barred => (tr("Spotify does not let this account in. It needs Premium"), tr("Try again")),
+                    Now::Off | Now::On => (tr("Your browser opens. Your password stays there"), tr("Connect")),
+                };
+                l.button(&format!("4. {}", tr("Sign in")), sub, label, Act::Spotify(true));
+            }
+            l.section(tr("Other players"));
+            l.toggle(tr("Posters for Stremio"), tr("Asks Stremio's catalogue for the name of what is playing"), cfg.feeds.posters, |c| c.feeds.posters ^= true);
+            l.toggle(tr("Player keys below window previews"), "", cfg.home.media, |c| c.home.media ^= true);
+        }
         Page::Privacy => {
             l.section(tr("What stays here"));
             l.note(tr("There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
@@ -487,6 +511,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
+            l.note(tr("Spotify is asked what comes next only after you connect it. The permission lies encrypted on this PC, and your password is never seen here."));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {

@@ -141,7 +141,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             },
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
-            Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
+            Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Media)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
         Island::Windows => w("Open windows"),
@@ -660,7 +660,7 @@ fn pill(f: &mut Flow, st: &State) {
                 let r = r.center(28.0, 28.0);
                 match &st.cover {
                     Some(k) => ui.p.image(&k.1, r, 14.0, 1.0),
-                    None => ui.picture(&IconRef::App(super::home::player_app(st, &t.app)), r),
+                    None => ui.picture(&IconRef::App(super::media::player_app(st, &t.app)), r),
                 }
             });
             f.gap(10.0);

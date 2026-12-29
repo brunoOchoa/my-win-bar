@@ -237,6 +237,8 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
         let mut last = Sound::default();
         let mut watch = false;
         let mut next = Cmd::Refresh;
+        // Which output the list of programs is of.
+        let (mut of, mut heard) = (String::new(), vec![]);
         // Taken from the queue, but not yet its turn.
         let mut kept = None;
         loop {
@@ -291,6 +293,10 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                             let _ = p.SetDefaultEndpoint(PCWSTR(id.as_ptr()), role).ok();
                         }
                     }
+                    // What was read above is of the old one. If it is still in use, whoever asked must hear it.
+                    last = Sound::default();
+                    next = Cmd::Refresh;
+                    continue;
                 }
                 Cmd::Watch(w) => watch = *w,
                 _ => {}
@@ -299,9 +305,10 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
             if let Some((d, v, _)) = &open {
                 now.volume = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);
                 now.muted = v.GetMute().is_ok_and(|m| m.as_bool());
-                if watch {
-                    now.sessions = sessions(d);
-                }
+                // Between two looks the list stays as it was, so that a panel opens as high as it is going to be.
+                now.sessions = if watch || of != now.device { sessions(d) } else { std::mem::take(&mut heard) };
+                of.clone_from(&now.device);
+                heard.clone_from(&now.sessions);
             }
             if now != last {
                 last = now.clone();

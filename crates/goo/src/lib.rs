@@ -205,7 +205,17 @@ fn add(out: &mut Vec<Frame>, at: f32, blobs: &[Blob; 2]) {
         out.push(again);
     }
     let line = |c: &Contour| even(c).into_iter().map(|p| snap(p, blobs)).collect();
-    out.push(Frame { at, torn: rest.is_some(), pieces: [line(main), rest.map_or_else(|| vec![AWAY; POINTS], line)] });
+    let pieces: [Contour; 2] = [line(main), rest.map_or_else(|| vec![AWAY; POINTS], line)];
+    // The one that was the smaller of two may be the bigger one now. Each has to stay itself.
+    if let Some(last) = out.last().filter(|f| f.torn && rest.is_some()) {
+        let far = |a: &Contour, b: &Contour| (middle(a).0 - middle(b).0).hypot(middle(a).1 - middle(b).1);
+        let [a, b] = &last.pieces;
+        if far(a, &pieces[1]) + far(b, &pieces[0]) < far(a, &pieces[0]) + far(b, &pieces[1]) {
+            let [still, turned] = [Frame { at: at - BLINK * 2.0, ..last.clone() }, Frame { at: at - BLINK, torn: true, pieces: [b.clone(), a.clone()] }];
+            out.extend([still, turned]);
+        }
+    }
+    out.push(Frame { at, torn: rest.is_some(), pieces });
 }
 /// The point of the edge next to `p`, which is close to it: between its samples an outline cuts corners.
 fn snap((x, y): (f32, f32), blobs: &[Blob; 2]) -> (f32, f32) {
@@ -254,6 +264,49 @@ impl Bud {
     }
 }
 
+/// The colour of what is chosen, on its way from one row to another: it draws together in the old one, falls as a drop
+/// where the finger was, and runs out to both ends of the new one.
+#[derive(Clone, Copy, Debug)]
+pub struct Pour {
+    pub from: Blob,
+    pub to: Blob,
+    /// Where it falls.
+    pub x: f32,
+    pub scale: f32,
+}
+impl Pour {
+    /// Seconds.
+    pub const TIME: f32 = 0.62;
+    /// What is left in the old row, and what has come to the new one.
+    pub fn at(&self, t: f32) -> [Blob; 2] {
+        let (a, b) = (self.from, self.to);
+        let small = a.h * 0.6;
+        let x = self.x.clamp(b.x + small, (b.x + b.w - small).max(b.x + small));
+        // It ends inside the new row, where nobody sees it.
+        let sink = smooth(0.17, 0.32, t);
+        let (draw, h) = (smooth(0.0, 0.2, t), mix(a.h, small, sink));
+        let (l, r) = (mix(a.x, x - small * 0.7, draw), mix(a.x + a.w, x + small * 0.7, draw));
+        let old = Blob { x: l, y: mix(a.y + a.h / 2.0, b.y + b.h / 2.0, sink) - h / 2.0, w: r - l, h, r: mix(a.r, h / 2.0, draw), melt: 0.0 };
+        if t >= Self::TIME {
+            return [old, b.melting(0.0)];
+        }
+        let (fall, run) = (smooth(0.08, 0.24, t), spring(t - 0.19, 17.0, 0.96).min(1.0));
+        let h = mix(small, b.h, smooth(0.16, 0.3, t));
+        let (l, r) = (mix(x - small / 2.0, b.x, run), mix(x + small / 2.0, b.x + b.w, run));
+        let melt = 20.0 * self.scale * smooth(0.0, 0.08, t) * (1.0 - smooth(0.24, 0.34, t));
+        [old, Blob { x: l, y: mix(a.y + a.h / 2.0, b.y + b.h / 2.0, fall) - h / 2.0, w: r - l, h, r: mix(small / 2.0, b.r, run).min(h / 2.0), melt }]
+    }
+    pub fn film(&self) -> Vec<Frame> {
+        let steps = (Self::TIME * 60.0).ceil() as usize;
+        let mut out = vec![];
+        for i in 0..=steps {
+            let at = i as f32 / steps as f32;
+            add(&mut out, at, &self.at(at * Self::TIME));
+        }
+        out
+    }
+}
+
 /// One picture of a [`Birth::film`]. Every one has two pieces of [`POINTS`] points.
 #[derive(Clone, Debug)]
 pub struct Frame {
@@ -286,6 +339,10 @@ pub const POINTS: usize = 160;
 pub const AWAY: (f32, f32) = (-4000.0, -4000.0);
 const BLINK: f32 = 0.0001;
 
+fn middle(c: &Contour) -> (f32, f32) {
+    let n = c.len().max(1) as f32;
+    c.iter().fold((0.0, 0.0), |m, p| (m.0 + p.0 / n, m.1 + p.1 / n))
+}
 fn area(c: &Contour) -> f32 {
     let Some(&last) = c.last() else { return 0.0 };
     // Seen from one of its own points, so that big coordinates do not eat the digits.
@@ -445,6 +502,27 @@ mod tests {
             let pieces: Vec<usize> = (0..=62).map(|i| outline(&[ISLAND, b.at(i as f32 / 100.0).panel]).len()).collect();
             assert_eq!((pieces[0], pieces[62]), (1, 2));
             assert_eq!(pieces.windows(2).filter(|w| w[0] != w[1]).count(), 1, "{pieces:?}");
+        }
+    }
+    #[test]
+    fn colour_pours_from_row_to_row() {
+        let row = |i: f32| Blob::new(0.0, i * 44.0, 348.0, 36.0, 12.0);
+        for (from, to, x) in [(0.0, 1.0, 170.0), (1.0, 0.0, 5.0), (0.0, 2.0, 340.0)] {
+            let p = Pour { from: row(from), to: row(to), x, scale: 1.0 };
+            let film = p.film();
+            assert!(close(bounds(&film[0].pieces[0]), bounds(&outline(&[p.from])[0])));
+            let last = film.last().unwrap();
+            assert!(!last.torn && close(bounds(&last.pieces[0]), bounds(&outline(&[p.to])[0])), "{:?}", bounds(&last.pieces[0]));
+            for w in film.windows(2) {
+                assert!(w[1].at > w[0].at && w[1].at - w[0].at < 0.04, "a picture is missing at {}", w[0].at);
+                // It never leaves the rows, and no piece turns into the other.
+                let (l, _, r, _) = bounds(&w[1].pieces[0]);
+                assert!(l > -4.0 && r < 352.0, "{l} {r}");
+                if w[1].at - w[0].at > BLINK * 1.5 {
+                    let (a, b) = (middle(&w[0].pieces[0]), middle(&w[1].pieces[0]));
+                    assert!((a.0 - b.0).hypot(a.1 - b.1) < 60.0, "{a:?} {b:?} at {}", w[1].at);
+                }
+            }
         }
     }
     #[test]

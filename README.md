@@ -99,6 +99,18 @@ Abra os ajustes rápidos (<kbd>Win</kbd>+<kbd>A</kbd>) e clique na engrenagem. O
 | Receber os avisos do Claude Code | Notificações |
 | Devolver um atalho ao Windows | Atalhos |
 | Escolher a cidade do clima e as contas | Clima e contas |
+| Mostrar a fila do Spotify | Música |
+
+### Fila do Spotify
+
+Precisa do Spotify Premium, e cada pessoa usa o próprio cadastro, que é gratuito:
+
+1. Em **Ajustes → Música**, clique em **Abrir** e crie um app na página do Spotify. Marque **Web API**.
+2. Copie o endereço que a barra mostra e cole em **Redirect URI**.
+3. Copie o **Client ID** do app e cole na barra. O *Client Secret* não é usado: não o cole em lugar nenhum.
+4. Clique em **Conectar** e permita no navegador.
+
+A barra só pode olhar o que toca. A permissão fica criptografada no seu PC, e **Desconectar** a apaga.
 
 As configurações ficam em `target\dados`, dentro da pasta do projeto. **`cargo clean` apaga essa pasta**, com o programa junto.
 

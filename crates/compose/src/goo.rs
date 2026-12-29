@@ -5,9 +5,10 @@
 use crate::gfx::Gfx;
 use crate::glass::{cast, span, ui_color, Bare, Chrome, Glass, Shape};
 pub use smooth_goo::Cling;
-use smooth_goo::{outline, Birth, Blob, Bud, Contour, AWAY};
+use smooth_goo::{outline, Birth, Blob, Bud, Contour, Pour, AWAY};
 use smooth_shapes::color::{Color, Palette};
 use smooth_shapes::{rect, Rect};
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -339,6 +340,55 @@ impl Buds {
             visual.Shapes()?.Append(&shape)?;
         }
         Ok(Buds { visual })
+    }
+}
+
+/// The colour under the chosen row of a list. It pours from one to the next.
+pub struct Flow {
+    pub visual: ShapeVisual,
+    shape: CompositionSpriteShape,
+    radius: f32,
+    at: Cell<Rect>,
+}
+impl Flow {
+    pub fn new(gfx: &Gfx, at: Rect, radius: f32, col: Color) -> Result<Flow> {
+        let c = &gfx.compositor;
+        let visual = c.CreateShapeVisual()?;
+        let shape = c.CreateSpriteShape()?;
+        shape.SetFillBrush(&c.CreateColorBrushWithColor(ui_color(col))?)?;
+        visual.Shapes()?.Append(&shape)?;
+        let f = Flow { visual, shape, radius, at: Cell::new(at) };
+        f.rest(gfx)?;
+        Ok(f)
+    }
+    pub fn at(&self) -> Rect {
+        self.at.get()
+    }
+    pub fn resize(&self, w: f32, h: f32) -> Result<()> {
+        self.visual.SetSize(Vector2 { X: w, Y: h })
+    }
+    fn blob(&self, r: Rect) -> Blob {
+        Blob::new(r.x, r.y, r.w, r.h, self.radius)
+    }
+    fn rest(&self, gfx: &Gfx) -> Result<()> {
+        self.shape.SetGeometry(&gfx.compositor.CreatePathGeometryWithPath(&path(gfx, &outline(&[self.blob(self.at.get())]))?)?)
+    }
+    /// `x`: where it falls. Without time it is just there.
+    pub fn go(&self, gfx: &Gfx, to: Rect, x: f32, scale: f32, time: Duration) -> Result<()> {
+        let from = self.at.replace(to);
+        if time.is_zero() || from == to {
+            return self.rest(gfx);
+        }
+        let c = &gfx.compositor;
+        let film = Pour { from: self.blob(from), to: self.blob(to), x, scale }.film();
+        let geo = c.CreatePathGeometryWithPath(&path(gfx, &film.first().ok_or(E_NOTIMPL)?.pieces)?)?;
+        let (run, even) = (c.CreatePathKeyFrameAnimation()?, c.CreateLinearEasingFunction()?);
+        for f in &film {
+            run.InsertKeyFrameWithEasingFunction(f.at, &path(gfx, &f.pieces)?, &even)?;
+        }
+        run.SetDuration(span(time))?;
+        geo.StartAnimation(h!("Path"), &run)?;
+        self.shape.SetGeometry(&geo)
     }
 }
 
