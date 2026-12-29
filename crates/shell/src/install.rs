@@ -335,6 +335,12 @@ pub fn claude_told() {
     if let Some(s) = claude_sessions().into_iter().find(|s| s.id == n.session) {
         (n.name, n.host) = (s.name, s.host);
     }
+    if n.phase == smooth_core::agents::Phase::Done {
+        let end = crate::jobs::tail(std::path::Path::new(&n.transcript), 1 << 20);
+        if let Some(q) = end.and_then(|t| claude::left(&t)) {
+            n.leave(q);
+        }
+    }
     n.pids = util::ancestors(&util::processes(), std::process::id());
     let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let file = crate::jobs::claude_news().join(format!("{at:024}-{}.json", std::process::id()));

@@ -34,7 +34,7 @@ impl IGeometrySource2DInterop_Impl for Source_Impl {
 }
 
 /// Closed figures of cubic curves. The points are the controls of quadratic ones, see [`Contour`].
-fn path(gfx: &Gfx, pieces: &[Contour]) -> Result<CompositionPath> {
+pub(crate) fn path(gfx: &Gfx, pieces: &[Contour]) -> Result<CompositionPath> {
     figures(gfx, pieces, D2D1_FILL_MODE_WINDING)
 }
 fn figures(gfx: &Gfx, pieces: &[Contour], fill: D2D1_FILL_MODE) -> Result<CompositionPath> {

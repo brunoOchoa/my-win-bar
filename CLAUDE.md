@@ -47,6 +47,8 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
   se ela ainda esperar quando o usuário sai dessa janela, o aviso vem nessa hora (`left_waiting`).
 - Perguntas (`AskUserQuestion`) também se respondem no painel: o `PermissionRequest` traz as opções (`Ask::questions`), `Picks` guarda a escolha,
   e a resposta vai num arquivo `.answer` em `claude-news` que o hook devolve em `updatedInput.answers`. Escrever texto livre só no Claude.
+- A caixa com que o aplicativo Claude termina uma resposta (pergunta e botões) não passa por nenhum hook: é a ferramenta `wrap_up`, que lemos do fim da
+  conversa quando vem o `Stop` (`claude::left`, `News::next`). Só se responde no Claude; aqui se vê a pergunta e as opções. Sai da lista no X ou em 1 h.
 - Medidas de todos os painéis, em `views/mod.rs`: `PAD` (margem do painel), `TITLE` e `SECTION` (títulos), `GAP` (entre coisas), `INSET` (margem do
   cartão), `BUTTON` e `CONTROL` (alturas), `FIELD` e `CARD` (cantos). Use essas. Ícone no fim de uma linha é `ui.end_button`: o desenho acaba na linha.
 - O hook do pedido **continua vivo** quando a resposta vem do aplicativo Claude. Quem mostra que ela veio é a conversa (`claude::settled`,
@@ -88,13 +90,19 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
   sozinho. Listas vivas (`views::lives`) mudam de tamanho sem ser refeitas, e o conteúdo fica preso ao topo do vidro (`views::hangs`).
 - Enquanto o painel ainda sai como gota, uma lista de outro tamanho espera (`pouring` em `app.rs`), senão a gota é cortada.
 - Para ver isso, use dispositivos falsos: nunca troque a saída de som de quem está usando o PC.
+- A linha de tempo e de volume é uma só (`Piece::level`, `level_parts` em `ui.rs`, com teste): parada, é lisa e cai em pontos inteiros da tela; com o
+  mouse em cima, a gota (`Bead` em `compose/src/parts.rs`, forma em `goo::bead`) sai da ponta da cor (`Body::reach`). Não pinte o trilho à parte.
+- No painel rápido, o que muda é peça: a cor de um botão (`Piece::fill`, `Well` em `parts.rs`) escorre do ícone e volta para ele; brilho e volume são a
+  mesma linha, grossa (`thick`), com a gota por dentro. O que `views::draw` põe em `pieces` fica por baixo do que é pintado (`Page::settle`).
 - A mola de `goo` não aceita amortecimento 1: divide por zero e o filme perde quadros.
 
 ## Painel de mídia
 - A parte de mídia da barra abre `What::Media` (`views/media.rs`); o relógio abre `What::Home`, que não mostra mais o que toca.
 - `platform/src/media.rs` lê o nome, o artista e a capa de **todos** os players (`Player`), e o resto só do principal (`Track`). `Cmd::Pick` troca o principal.
-- As capas são sprites com a chave `art:<app>:<título>`: quando outro player vira o principal, a capa cresce e desliza sozinha. O resto são peças.
-- O cartão tingido é uma peça `under`: fica por baixo e só aparece ou some.
+- A capa do que toca **é o fundo do cartão** (`State::ground`): uma peça `under`, nítida, com um preto liso por cima cuja força depende do brilho dela
+  (`color::veil`, com teste). O que fica sobre ela é sempre branco (`on_picture`), em todos os temas. Sem capa, o cartão é só tingido, com o ícone do app.
+- As capas pequenas são sprites com a chave `art:<app>:<título>`: quando outro player vira o principal, o fundo cresce a partir da pequena (`Piece::out_of`).
+- Para ver com outra capa: `smooth.exe --render media saida.png liquid pt scale=2 cover=foto.png`.
 - `Act::Front` traz o app para a frente ou o abre; ao contrário de `Act::App`, nunca o minimiza.
 - O Windows não entrega fila nem playlists. A fila vem da API do Spotify (`core/src/spotify.rs`, `platform/src/spotify.rs`): cada pessoa cria o seu app lá,
   cola o Client ID em Ajustes → Música e entra pelo navegador (PKCE, sem segredo no código; a volta é `http://127.0.0.1:8377/spotify`).
@@ -109,6 +117,11 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
   (`Glass::nudge`). Enquanto cresce, ela é pintada com o dobro de detalhe (`Page::refine`), senão o texto borra. A gota parte do tamanho visto (`Birth::swell`).
 - Os Ajustes e as boas-vindas são janelas (`overlay::moves`): arrastam-se por qualquer lugar vazio (`Grab::Sheet`), param na beira da tela e só
   fecham quando o usuário quer. Copiar algo ou abrir uma página não as fecha; o botão passa a dizer "Copiado" (`State::copied`).
+
+## Win+Tab (Visão de Tarefas)
+- Ela cobre tudo, até a nossa barra. Enquanto existe (`wins::overview`, `oversee` em `app.rs`), a barra sai de cena e não relê a lista de janelas, que
+  muda à toa. Só volta depois que ela sumiu mesmo, com a animação de entrada; antes, aparecia pronta, de uma vez.
+- Para testar, não use `explorer shell:::{3080F90E…}`: dá erro. Veja também se quem usa o PC não está com algo em tela cheia.
 
 ## Janelas
 - A conta dos lugares está em `core/src/tile.rs` (com testes); mover, conferir e devolver, em `platform/src/wins.rs` (`put`, `settle`, `remember`,

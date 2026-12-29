@@ -124,7 +124,10 @@ fn wide(ui: &mut Ui, r: Rect, glyph: char, title: &str, sub: &str, on: bool, act
     // On clear glass these are pieces of glass of their own, and what is on is white.
     let clear = ui.clear();
     let round = if clear { r.h / 2.0 } else { super::CARD };
-    ui.plate(r, round, if on { c.accent.alpha(0.24) } else { c.card });
+    ui.edge(r, round);
+    // The colour comes from where the icon is.
+    let from = (11.0 + 18.0, r.h / 2.0);
+    ui.out.pieces.push(Piece { fill: Some(Fill { on, radius: round, cols: [c.card, c.accent.alpha(0.2)], from }), ..Piece::new(format!("wide:{title}"), r) });
     let s = ui.spot(r, &format!("{title}: {sub}"), round, act);
     s.role = Role::Toggle(on);
     let mut a = r.inset(11.0, 0.0);
@@ -154,30 +157,27 @@ fn wide(ui: &mut Ui, r: Rect, glyph: char, title: &str, sub: &str, on: bool, act
     );
     a.cut_left(10.0);
     if let Some(m) = more {
-        let b = a.cut_right(22.0);
+        // A circle, as the one the icon is in: anything larger would run over the round end.
+        let b = a.cut_right(30.0).center(30.0, 30.0);
         ui.p.icon(g::RIGHT, b, 11.0, c.dim);
-        ui.spot(rect(b.x - 6.0, r.y, r.right() - b.x + 6.0, r.h), &format!("{title}: {}", tr("more")), 22.0, m);
+        ui.spot(b, &format!("{title}: {}", tr("more")), 15.0, m);
+        a.cut_right(2.0);
     }
     ui.text(title, rect(a.x, a.cy() - 18.0, a.w, 18.0), 13.0, 600, c.text);
     ui.text(sub, rect(a.x, a.cy() + 1.0, a.w, 16.0), 11.5, 400, c.dim);
 }
 
-fn small(ui: &mut Ui, r: Rect, glyph: char, label: &str, on: Option<bool>, act: Act) {
+/// Where the icon of a small place is, seen from its corner.
+const SIGN: f32 = 21.0;
+fn small(ui: &mut Ui, r: Rect, glyph: char, label: &str, on: Option<bool>) {
     let c = ui.c;
     let lit = on == Some(true);
-    let clear = ui.clear();
-    let (back, ink) = if clear { (c.text, c.solid) } else { (c.accent, c.on_accent) };
-    if lit {
-        ui.p.fill(r, 20.0, back);
-    } else {
-        ui.plate(r, 20.0, c.card);
+    let ink = if ui.clear() { c.solid } else { c.on_accent };
+    if !lit {
+        ui.edge(r, 20.0);
     }
-    ui.p.icon(glyph, rect(r.x, r.y + 9.0, r.w, 24.0), 17.0, if lit { ink } else { c.text });
+    ui.p.icon(glyph, rect(r.x, r.y + SIGN - 12.0, r.w, 24.0), 17.0, if lit { ink } else { c.text });
     ui.center(label, rect(r.x + 3.0, r.bottom() - 25.0, r.w - 6.0, 16.0), 10.8, 400, if lit { ink } else { c.dim });
-    let s = ui.spot(r, label, 20.0, act);
-    if let Some(v) = on {
-        s.role = Role::Toggle(v);
-    }
 }
 
 pub fn mode_name(m: Mode) -> &'static str {
@@ -245,18 +245,14 @@ fn main(ui: &mut Ui, mut a: Rect) {
 
     let label = tr("Volume mixer");
     ui.plate(button, THICK / 2.0, c.card);
-    let toggle = ui.icon_button(button, if st.mixer { g::UP } else { g::DOWN }, label, Act::Mixer);
+    let toggle = ui.spot(button, label, THICK / 2.0, Act::Mixer);
     toggle.role = Role::Toggle(st.mixer);
     toggle.tip = Some(label.into());
+    ui.out.sprites.push(Sprite { key: "mixer".into(), r: button.center(30.0, 30.0), draw: Drawn::Arrow(st.mixer), magnify: false });
 
     // Use the tile area so the volume control and the tray stay under the pointer.
-    let mut tiles = a.cut_top(2.0 * SMALL + GAP);
-    if st.mixer {
-        ui.text(label, tiles.cut_top(SECTION - GAP), 12.5, 600, c.dim);
-        ui.out.body = Some((tiles, session_height(st)));
-    } else {
-        shortcuts(ui, tiles);
-    }
+    let tiles = a.cut_top(2.0 * SMALL + GAP);
+    ui.out.body = Some((tiles, if st.mixer { SECTION - GAP + session_height(st) } else { tiles.h }));
     a.cut_top(GAP);
     let icons = tray(st);
     if !icons.is_empty() {
@@ -288,8 +284,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
     }
 }
 
-fn shortcuts(ui: &mut Ui, mut a: Rect) {
-    let (st, c) = (ui.st, ui.c);
+fn shortcuts(st: &State) -> [(char, &'static str, Option<bool>, Act); 8] {
     let focus = st.timer.as_ref().is_some_and(|t| t.focus);
     let (name, next) = match st.cfg.look.theme {
         Theme::Liquid => (tr("Liquid"), Theme::Dark),
@@ -297,22 +292,31 @@ fn shortcuts(ui: &mut Ui, mut a: Rect) {
         Theme::Dark => (tr("Smoked"), Theme::Black),
         Theme::Light => (tr("Light"), Theme::Liquid),
     };
-    let tiles: [(char, &str, Option<bool>, Act); 8] = [
+    [
         (g::BELL, tr("Quiet"), Some(st.cfg.alerts.do_not_disturb), Act::Set(Rc::new(|c| c.alerts.do_not_disturb ^= true))),
         (g::FOCUS, tr("Focus"), Some(focus), if focus { Act::TimerStop } else { Act::Focus }),
         // From one theme to the next.
-        (g::BRUSH, name, Some(c.dark), Act::Set(Rc::new(move |c| c.look.theme = next))),
+        (g::BRUSH, name, Some(st.pal.dark), Act::Set(Rc::new(move |c| c.look.theme = next))),
         (g::PICTURE, tr("Screenshot"), None, Act::Url("ms-screenclip:".into())),
         (g::PICKER, tr("Colour picker"), None, Act::ColorPicker),
         (g::NIGHT, tr("Night light"), None, Act::Url("ms-settings:nightlight".into())),
         (g::CAST, tr("Cast"), None, Act::Url("ms-settings-connectabledevices:devicediscovery".into())),
         (g::ACCESS, tr("Accessibility"), None, Act::Url("ms-settings:easeofaccess".into())),
-    ];
-    let mut it = tiles.into_iter();
+    ]
+}
+/// Eight small places. Each is a piece of its own, as they make way for the volumes.
+fn tiles(ui: &mut Ui, mut a: Rect) {
+    let c = ui.c;
+    let back = if ui.clear() { c.text } else { c.accent };
+    let mut it = shortcuts(ui.st).into_iter().enumerate();
     for _ in 0..2 {
         for r in a.cut_top(SMALL).columns(4, GAP) {
-            if let Some((gl, l, on, act)) = it.next() {
-                small(ui, r, gl, l, on, act);
+            let Some((i, (_, label, on, act))) = it.next() else { return };
+            let fill = Fill { on: on == Some(true), radius: 20.0, cols: [c.card, back], from: (r.w / 2.0, SIGN) };
+            ui.out.pieces.push(Piece { fill: Some(fill), ..Piece::new(format!("tile:{i}"), r) });
+            let s = ui.spot(r, label, 20.0, act);
+            if let Some(v) = on {
+                s.role = Role::Toggle(v);
             }
         }
         a.cut_top(GAP);
@@ -422,6 +426,7 @@ fn output(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {
 }
 const CHOSEN: &str = "chosen";
 const SILENCE: &str = "silence";
+const MIXER: &str = "mixer";
 
 pub fn body(ui: &mut Ui, q: Quick) {
     let (st, c) = (ui.st, ui.c);
@@ -495,7 +500,11 @@ pub fn body(ui: &mut Ui, q: Quick) {
             ui.section(&mut a, tr("Apps"));
             sessions(ui, a);
         }
-        Quick::Main if st.mixer => sessions(ui, a),
+        Quick::Main if st.mixer => {
+            ui.out.pieces.push(Piece::new(MIXER.into(), a.cut_top(SECTION - GAP)));
+            sessions(ui, a);
+        }
+        Quick::Main => tiles(ui, a),
         _ => {}
     }
 }
@@ -536,18 +545,22 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
         ui.out.pieces.push(Piece { level: Some((tube(line), v)), ..Piece::new(format!("app:{}", s.exe), r) });
     }
 }
-/// The list is cut off at its sides: a little room for the soft edge of the knob, which ends where the line does.
 fn tube(line: Rect) -> Rect {
-    rect(line.x + 0.5, line.cy() - 3.0, line.w - 1.0, 6.0)
+    rect(line.x, line.cy() - LEVEL / 2.0, line.w, LEVEL)
 }
 pub fn piece(ui: &mut Ui, key: &str) {
     let (st, c, a) = (ui.st, ui.c, ui.p.area());
     match key {
         CHOSEN => ui.p.icon(g::CHECK, a, 13.0, c.accent),
         SILENCE => ui.text(tr("Nothing is playing"), a, 13.0, 400, c.faint),
+        MIXER => ui.text(tr("Volume mixer"), a, 12.5, 600, c.dim),
         _ => {
+            if let Some(i) = key.strip_prefix("tile:").and_then(|i| i.parse::<usize>().ok()) {
+                let (glyph, label, on, _) = &shortcuts(st)[i];
+                return small(ui, a, *glyph, label, *on);
+            }
             let Some(s) = key.strip_prefix("app:").and_then(|e| st.sound.sessions.iter().find(|s| s.exe == e)) else { return };
-            let (i, mut top, line) = row(a.w);
+            let (i, mut top, _) = row(a.w);
             if s.exe.is_empty() {
                 ui.p.icon(g::SPEAKER, i, 18.0, c.dim);
             } else {
@@ -555,7 +568,6 @@ pub fn piece(ui: &mut Ui, key: &str) {
             }
             ui.right(&if s.muted { tr("Muted").to_string() } else { percent(s.volume) }, top.cut_right(64.0), 11.5, 400, c.dim);
             ui.text(&app(st, s), top, 12.5, 600, c.text);
-            ui.p.fill(tube(line), 3.0, c.track);
         }
     }
 }

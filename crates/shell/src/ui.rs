@@ -48,7 +48,6 @@ pub mod g {
     pub const RIGHT: char = '\u{E76C}';
     pub const LEFT: char = '\u{E76B}';
     pub const DOWN: char = '\u{E70D}';
-    pub const UP: char = '\u{E70E}';
     pub const BACK: char = '\u{E72B}';
     pub const FOLDER: char = '\u{E8B7}';
     pub const FILE: char = '\u{E8A5}';
@@ -162,6 +161,8 @@ pub enum Drawn {
     Dot(Color),
     /// The mark of Start.
     Mark,
+    /// Points down, or up when what it opens is open.
+    Arrow(bool),
     /// The name of an app, how wide it is, and what else there is to say.
     Words(String, f32, String),
 }
@@ -174,6 +175,7 @@ impl PartialEq for Drawn {
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) => true,
+            (Drawn::Arrow(a), Drawn::Arrow(b)) => a == b,
             (Drawn::Words(a, w, b), Drawn::Words(x, v, y)) => a == x && w == v && b == y,
             _ => false,
         }
@@ -206,12 +208,27 @@ pub struct Piece {
     pub level: Option<(Rect, f32)>,
     /// The colour of that, if it is not the usual one.
     pub tint: Option<Color>,
+    /// And that of the rest of the line.
+    pub track: Option<Color>,
     /// It lies below everything else and only fades, as a ground does.
     pub under: bool,
+    /// The sprite it grows out of, if that was there until now.
+    pub out_of: Option<String>,
+    /// It is a switch that fills with colour.
+    pub fill: Option<Fill>,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fill {
+    pub on: bool,
+    pub radius: f32,
+    /// What it looks like empty, and what runs into it.
+    pub cols: [Color; 2],
+    /// Where that comes from, seen from the corner.
+    pub from: (f32, f32),
 }
 impl Piece {
     pub fn new(key: String, r: Rect) -> Piece {
-        Piece { key, r, level: None, tint: None, under: false }
+        Piece { key, r, level: None, tint: None, track: None, under: false, out_of: None, fill: None }
     }
 }
 
@@ -304,23 +321,21 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     /// A line with as much in it as `v` says.
     pub fn tube(&mut self, r: Rect, v: f32, col: Color, track: Color) {
+        // On whole pixels, or a thin line is a blur.
+        let k = self.p.scale;
+        let y = (r.y * k).round() / k;
+        let r = rect(r.x, y, r.w, (r.h * k).round().max(1.0) / k);
         let q = r.h / 2.0;
         self.p.fill(r, q, track);
         if v > 0.0 {
             self.p.fill(rect(r.x, r.y, (r.w * v.min(1.0)).max(r.h), r.h), q, col);
         }
     }
-    /// How far the colour of a level goes, and the knob at its end.
-    pub fn level_parts(b: Rect, v: f32) -> (Rect, Rect) {
-        const KNOB: f32 = 7.0;
-        let x = b.x + KNOB + (b.w - KNOB * 2.0) * v.clamp(0.0, 1.0);
-        (rect(b.x, b.y, x - b.x, b.h), rect(x - KNOB, b.cy() - KNOB, KNOB * 2.0, KNOB * 2.0))
-    }
-    pub fn level(&self, b: Rect, v: f32, tint: Option<Color>) {
-        let (fill, knob) = Self::level_parts(b, v);
-        let [a, k] = level_colors(&self.c, tint);
-        self.p.fill(fill, b.h / 2.0, a);
-        self.p.circle(knob.cx(), knob.cy(), knob.w / 2.0, k);
+    pub fn level(&self, b: Rect, v: f32, tint: Option<Color>, track: Option<Color>) {
+        let k = self.p.scale;
+        for (r, col) in level_parts(b, v, k).into_iter().zip(level_colors(&self.c, tint, track)).take(2) {
+            self.p.fill(rect(r.x / k, r.y / k, r.w / k, r.h / k), r.h / k / 2.0, col);
+        }
     }
     /// What a slider or a switch is held by.
     pub fn knob(&self, x: f32, y: f32, radius: f32, col: Color) {
@@ -395,7 +410,7 @@ impl<'a, 'p> Ui<'a, 'p> {
     pub fn slider(&mut self, r: Rect, value: f32, glyph: Option<char>, label: &str, slide: Slide) {
         let v = value.clamp(0.0, 1.0);
         let q = r.h / 2.0;
-        self.tube(r, (r.h + (r.w - r.h) * v) / r.w, self.c.accent, self.c.track);
+        self.out.pieces.push(Piece { level: Some((rect(0.0, 0.0, r.w, r.h), v)), under: true, ..Piece::new(format!("slider:{label}"), r) });
         if let Some(gl) = glyph {
             self.p.icon(gl, rect(r.x, r.y, r.h, r.h), (r.h * 0.44).min(17.0), self.c.on_accent);
         }
@@ -558,6 +573,8 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         }
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        // The compositor turns it.
+        Drawn::Arrow(_) => p.icon(g::DOWN, r, 15.0, c.dim),
         Drawn::Words(name, w, more) => {
             p.text(name, rect(r.x, r.y, w.min(r.w), r.h), Ui::style(13.5, 600, c.text, Align::Left));
             if r.w > w + 24.0 {
@@ -587,8 +604,72 @@ pub fn bytes(n: u64) -> String {
     let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { format!("{v:.1}") };
     format!("{} {}", if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s }, smooth_core::i18n::tr(u))
 }
-/// The colour in a level, and of what it is held by.
-pub fn level_colors(c: &Palette, tint: Option<Color>) -> [Color; 2] {
+/// How high the line of a level is.
+pub const LEVEL: f32 = 8.0;
+/// How wide the drop on it is.
+const BEAD: f32 = 22.0;
+/// And the bright spot in a line that is high enough to hold one.
+const SPOT: f32 = 12.0;
+/// A thick line has its icon at the beginning, and nothing else has room there.
+pub fn thick(b: Rect) -> bool {
+    b.h > BEAD
+}
+/// What pieces have below what is painted, for a picture of them.
+pub fn grounds(ui: &mut Ui, pieces: &[Piece]) {
+    for i in pieces {
+        if let Some(f) = i.fill {
+            ui.p.fill(i.r, f.radius, f.cols[0]);
+            if f.on {
+                ui.p.fill(i.r, f.radius, f.cols[1]);
+            }
+        }
+        if let Some((b, v)) = i.level {
+            ui.level(b.offset(i.r.x, i.r.y), v, i.tint, i.track);
+        }
+    }
+}
+/// A level in pixels: the line, how far its colour goes, and the drop at its end. All of them lie on whole pixels,
+/// with the drop in the middle of the line, or their edges would be a blur.
+pub fn level_parts(b: Rect, v: f32, k: f32) -> [Rect; 3] {
+    let (x, y) = ((b.x * k).round(), (b.y * k).round());
+    let (w, h) = ((b.w * k).round(), (b.h * k).round().max(1.0));
+    let bead = (if thick(b) { SPOT } else { BEAD } * k).round();
+    let bead = if (bead - h) % 2.0 == 0.0 { bead } else { bead + 1.0 };
+    if thick(b) {
+        // Never less than a circle, and the spot is in the middle of its round end.
+        let full = h + ((w - h) * v.clamp(0.0, 1.0)).round();
+        return [rect(x, y, w, h), rect(x, y, full, h), rect(x + full - (h + bead) / 2.0, y + (h - bead) / 2.0, bead, bead)];
+    }
+    let full = (w * v.clamp(0.0, 1.0)).round();
+    let at = (x + full - (bead / 2.0).floor()).clamp(x, x + w - bead);
+    // As little as there is still has round ends.
+    [rect(x, y, w, h), rect(x, y, if full > 0.0 { full.max(h) } else { 0.0 }, h), rect(at, y - (bead - h) / 2.0, bead, bead)]
+}
+/// The colours of a level: the line, what is in it, and the middle of the drop.
+pub fn level_colors(c: &Palette, tint: Option<Color>, track: Option<Color>) -> [Color; 3] {
     let col = tint.unwrap_or(c.accent);
-    [col, if c.blur > 0.0 { Color::WHITE } else { col.mix(c.text, 0.35) }]
+    [track.unwrap_or(c.track), col, if c.blur > 0.0 { Color::WHITE } else { col.mix(c.text, 0.35) }]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_level_lies_on_whole_pixels_with_its_drop_in_the_middle() {
+        for k in [1.0, 1.1, 1.25, 1.5, 1.75, 2.0] {
+            for v in [0.0, 0.013, 0.35, 1.0] {
+                let [line, fill, bead] = level_parts(rect(0.0, 5.0, 320.0, LEVEL), v, k);
+                for n in [line, fill, bead].iter().flat_map(|r| [r.x, r.y, r.w, r.h]) {
+                    assert_eq!(n, n.round(), "{k} {v}");
+                }
+                assert_eq!(bead.cy(), line.cy(), "{k}");
+                assert!(bead.x >= line.x && bead.right() <= line.right());
+                assert!(fill.right() >= bead.x.min(line.x + line.h) && fill.right() <= line.right());
+                assert_eq!(fill.w == 0.0, v == 0.0);
+                let [line, fill, bead] = level_parts(rect(0.0, 0.0, 348.0, 38.0), v, k);
+                assert_eq!((bead.cy(), bead.cx()), (line.cy(), fill.right() - line.h / 2.0), "{k} {v}");
+                assert!([line, fill, bead].iter().all(|r| [r.x, r.y, r.w, r.h].iter().all(|n| *n == n.round())), "{k} {v}");
+            }
+        }
+    }
 }

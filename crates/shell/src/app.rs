@@ -223,6 +223,8 @@ pub struct App {
     // The world outside.
     /// Screens covered by something that is full screen, and those where a window reaches the bar.
     pub covered: Vec<isize>,
+    /// Task View, while it can be seen, and since when it is no longer in front.
+    overview: Option<(isize, Option<Instant>)>,
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
@@ -347,6 +349,7 @@ impl App {
             active: false,
             tray_menu: None,
             covered: vec![],
+            overview: None,
             reached: vec![],
             revealed: None,
             game: false,
@@ -649,6 +652,8 @@ impl App {
             Tick::Paste => self.go_on_pasting(),
             Tick::Land => self.land(),
             Tick::Level => self.level(),
+            // While all windows are on show they come and go, which means nothing. Afterwards we look again.
+            Tick::Windows if self.overview.is_some() => self.look_around(),
             Tick::Windows => {
                 self.windows();
                 self.survey_shown();
@@ -1120,6 +1125,10 @@ impl App {
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
+                if self.overview.is_some() || wins::overview(wins::foreground()) {
+                    // Now, not in a moment: it must be gone before it is uncovered.
+                    self.look_around();
+                }
                 self.look_behind();
                 if self.game {
                     self.after(Tick::Windows, 40);
@@ -1273,11 +1282,11 @@ impl App {
                 }
                 // Its hooks tell when one begins to wait, but not when it has been allowed to go on.
                 let asks = self.heard.said.values().any(|n| n.0.ask.is_some());
-                let waits = asks || st.claude_waits().next().is_some() && st.cfg.bar.order.contains(&Island::Ai);
+                let waits = asks || st.claude_waits().any(|s| s.next.is_none()) && st.cfg.bar.order.contains(&Island::Ai);
                 if waits || self.panel() == Some(&What::Widget(Island::Ai)) {
                     self.after(Tick::Sessions, 2000);
-                } else if self.st.claude_works() {
-                    // Its end is told by a hook, unless the user has stopped it.
+                } else if self.st.claude_works() || self.st.claude_waits().next().is_some() {
+                    // Its end is told by a hook, unless the user has stopped it. So is the answer to what it wants to know at its end.
                     self.after(Tick::Sessions, 10_000);
                 }
                 self.after(Tick::Trails, 0);
@@ -1637,9 +1646,27 @@ impl App {
         }
     }
 
+    /// The bar is away while Task View is there, and comes back in its own way once that has faded, instead of just being uncovered.
+    fn oversee(&mut self, front: isize) {
+        // It fades for a moment after it has let go of the keyboard. If it stays, it is not what we thought.
+        const FADES: Duration = Duration::from_millis(600);
+        let was = self.overview;
+        self.overview = if wins::overview(front) {
+            Some((front, None))
+        } else {
+            let now = Instant::now();
+            was.map(|(h, left)| (h, left.unwrap_or(now))).filter(|(h, left)| now - *left < FADES && wins::overview(*h)).map(|(h, left)| (h, Some(left)))
+        };
+        match self.overview {
+            Some((_, Some(_))) => self.after(Tick::Look, 16),
+            None if was.is_some() => self.windows(),
+            _ => {}
+        }
+    }
     /// Step aside on screens where something covers everything; respect the Start and switcher preferences in games.
     pub fn look_around(&mut self) {
         let foreground = wins::foreground();
+        self.oversee(foreground);
         // Start takes focus from the game. Keep checking the window it will return to.
         let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
         let mut covered: Vec<isize> = vec![];
@@ -1696,7 +1723,8 @@ impl App {
     pub fn aside(&mut self) {
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
-            let full = self.covered.contains(&id) || self.game && self.covered.is_empty();
+            let overview = self.overview.is_some();
+            let full = overview || self.covered.contains(&id) || self.game && self.covered.is_empty();
             self.screens[n].keep_off(&self.st, full);
             let s = &self.screens[n];
             let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
@@ -1718,7 +1746,7 @@ impl App {
                 revealed: self.revealed == Some(id),
                 used: panel == Some(false) && !shot || panel.is_none() && menu,
                 middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
-                news: pointed || shot || self.news(full) || !full && self.st.stack.monitor == id && !self.st.stack.cards.is_empty(),
+                news: !overview && (pointed || shot || self.news(full) || !full && self.st.stack.monitor == id && !self.st.stack.cards.is_empty()),
             });
             if s.side != side {
                 let from = self.along(&self.screens[n]);
@@ -2304,11 +2332,15 @@ impl App {
         // It asks and a moment later says that it waits for permission: that is the same thing.
         // So is a question that is told of twice, once with the options to choose from.
         let known = self.heard.said.get(&n.session).is_some_and(|(o, _)| o.ask.is_some());
-        if (n.phase == Phase::Approval || n.phase == Phase::Question && known) && n.ask.is_none() && self.asked.get(&n.session).is_some_and(|t| t.elapsed() < Duration::from_secs(15)) {
+        if (n.phase == Phase::Approval || n.phase == Phase::Question && known)
+            && n.ask.is_none()
+            && n.next.is_none()
+            && self.asked.get(&n.session).is_some_and(|t| t.elapsed() < Duration::from_secs(15))
+        {
             return;
         }
         self.asked.retain(|s, t| *s != n.session && t.elapsed() < Duration::from_secs(15));
-        if n.phase.waits() {
+        if n.phase.waits() && n.next.is_none() {
             self.asked.insert(n.session.clone(), Instant::now());
         }
         self.heard.said.insert(n.session.clone(), (n.clone(), util::now()));

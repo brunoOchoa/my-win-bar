@@ -4,6 +4,7 @@ use super::{BUTTON, CARD, CONTROL, FIELD, GAP, INSET, PAD, SECTION, TITLE};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::{Align, Bitmap};
+use smooth_core::color::{Color, Palette};
 use smooth_core::date::countdown;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
@@ -11,7 +12,10 @@ use smooth_platform::media::{Button, Cmd, Player, Repeat, Track};
 use smooth_platform::spotify::State as Link;
 use std::rc::Rc;
 
+/// The air between the words about the song and the light under the pointer.
+const LIGHT: f32 = 8.0;
 const W: f32 = 384.0;
+/// How high the part with the cover and the name is.
 const COVER: f32 = 96.0;
 const LINE: f32 = 18.0;
 const TIMES: f32 = 16.0;
@@ -133,6 +137,45 @@ fn places(st: &State, t: &Track, w: f32, room: f32) -> Places {
 fn cover_of(card: Rect) -> Rect {
     rect(card.x + INSET, card.y + INSET, COVER, COVER)
 }
+/// The name is larger where the cover fills the card.
+fn size_of(st: &State) -> f32 {
+    if st.ground().is_some() {
+        18.0
+    } else {
+        15.0
+    }
+}
+fn name_line(st: &State) -> f32 {
+    size_of(st) + if st.ground().is_some() { 6.0 } else { 5.0 }
+}
+/// What lies on a picture is white in every theme.
+fn on_picture(st: &State, c: Palette) -> Palette {
+    if st.ground().is_none() {
+        return c;
+    }
+    let w = Color::WHITE;
+    Palette { dark: true, text: w, dim: w.alpha(0.86), faint: w.alpha(0.76), track: w.alpha(0.28), ..c }
+}
+/// Where the words about the song are: next to the small cover, or at the foot of the large one.
+fn words_of(ui: &Ui, t: &Track, card: Rect) -> Rect {
+    if ui.st.ground().is_none() {
+        let cover = cover_of(card);
+        return rect(cover.right() + INSET, cover.y, card.right() - INSET * 2.0 - cover.right(), COVER);
+    }
+    let r = rect(card.x + INSET, card.y + INSET, card.w - INSET * 2.0, COVER);
+    let h = song(ui, t, r.w).1;
+    rect(r.x, r.bottom() - h, r.w, h)
+}
+/// How wide and how high the words about the song are, and whether its name takes two lines.
+fn song(ui: &Ui, t: &Track, room: f32) -> (f32, f32, bool) {
+    let name = ui.p.measure(&t.title, size_of(ui.st), 600);
+    // Two lines for a long name, if there is no album to be told.
+    let two = t.album.is_empty() && name > room;
+    let w = name.max(ui.p.measure(&t.artist, 12.5, 400)).max(ui.p.measure(&t.album, 11.5, 400));
+    let high = name_line(ui.st);
+    let h = high * if two { 2.0 } else { 1.0 } + if t.artist.is_empty() { 0.0 } else { 18.0 } + if t.album.is_empty() { 0.0 } else { 18.0 };
+    (w.min(room), h, two)
+}
 /// The cover, the name, and the two signs at the end of a row.
 fn row(r: Rect) -> (Rect, Rect, Rect, Rect) {
     let mut a = r.inset(INSET - 2.0, 0.0);
@@ -153,7 +196,7 @@ fn loud(r: Rect) -> (Rect, Rect, Rect) {
     (sign, rect(a.x, a.cy() - 9.0, a.w, 18.0), number)
 }
 fn tube(line: Rect) -> Rect {
-    rect(line.x + 0.5, line.cy() - 3.0, line.w - 1.0, 6.0)
+    rect(line.x, line.cy() - LEVEL / 2.0, line.w, LEVEL)
 }
 
 fn room(ctx: Ctx) -> f32 {
@@ -194,7 +237,9 @@ pub fn draw(ui: &mut Ui) {
         };
         ui.out.sprites.push(Sprite { key: format!("art:{app}:{title}"), r: r.offset(a.x, a.y), draw, magnify: false });
     };
-    art(&t.app, &t.title, None, cover_of(p.card));
+    if st.ground().is_none() {
+        art(&t.app, &t.title, None, cover_of(p.card));
+    }
     for ((u, _), r) in ahead(st, t).into_iter().zip(&p.list) {
         art(&t.app, &u.next.song.title, u.picture.clone(), row(*r).0);
     }
@@ -209,14 +254,22 @@ pub fn body(ui: &mut Ui) {
     let Some(t) = &st.track else { return };
     let p = places(st, t, ui.p.area().w, room(ui.ctx));
     let tint = music_color(st);
+    // On its own picture a colour would be lost.
+    let lit = if st.ground().is_some() { tint.mix(Color::WHITE, 0.4) } else { tint };
     let mut put = |key: String, r: Rect| ui.out.pieces.push(Piece::new(key, r));
-    put(format!("tint:{}", tint.hex()), p.card);
+    match st.ground() {
+        Some(g) => put(format!("tint:{:p}:{}", Rc::as_ptr(&g.picture), t.title), p.card),
+        None => put(format!("tint:{}", tint.hex()), p.card),
+    }
     if !p.list.is_empty() {
         put("songs".into(), p.songs);
     }
     ui.out.pieces.iter_mut().for_each(|p| p.under = true);
-    let cover = cover_of(p.card);
-    let words = rect(cover.right() + INSET, cover.y, p.card.right() - INSET * 2.0 - cover.right(), COVER);
+    // The one that was small below becomes the ground.
+    ui.out.pieces[0].out_of = Some(format!("art:{}:{}", t.app, t.title));
+    let large = st.ground().is_some();
+    let cover = if large { rect(p.card.x, p.card.y, p.card.w, INSET + COVER) } else { cover_of(p.card) };
+    let words = words_of(ui, t, p.card);
     let mut put = |key: String, r: Rect| ui.out.pieces.push(Piece::new(key, r));
     put(format!("song:{}:{}:{}", t.app, t.title, t.artist), words);
     if let Some(r) = p.volume {
@@ -247,22 +300,29 @@ pub fn body(ui: &mut Ui) {
         let s = ui.spot(cover, tr("Open"), FIELD, act.clone());
         s.detail = t.title.clone();
         s.pic = Some(format!("art:{}:{}", t.app, t.title));
-        ui.spot(words, tr("Open"), FIELD, act).detail = t.title.clone();
+        if large {
+            s.glow = None;
+        }
+        // The light keeps the same air on both sides: to the text, and to the cover and the edge of the card.
+        let (w, h, _) = song(ui, t, words.w);
+        let light = rect(words.x - LIGHT, words.cy() - h / 2.0 - LIGHT, w + LIGHT * 2.0, h + LIGHT * 2.0);
+        ui.spot(light, tr("Open"), FIELD, act).detail = t.title.clone();
     }
+    ui.c = on_picture(st, c);
+    let on = ui.c;
     if let Some(mut r) = p.line {
         let line = r.cut_top(LINE);
         let now = t.now();
         let v = (now / t.duration).clamp(0.0, 1.0) as f32;
-        ui.p.fill(tube(line), 3.0, c.track);
-        ui.out.pieces.push(Piece { level: Some((tube(line).offset(-line.x, -line.y), v)), tint: Some(tint), ..Piece::new("seek".into(), line) });
+        ui.out.pieces.push(Piece { level: Some((tube(line).offset(-line.x, -line.y), v)), tint: Some(lit), track: Some(on.track), ..Piece::new("seek".into(), line) });
         if t.can_seek {
             let s = ui.spot(line, tr("Position"), 0.0, Act::Slide(Slide::Seek));
             s.role = Role::Slider;
             s.glow = None;
             s.value = v;
         }
-        ui.text(&countdown(now as i64), r, 11.5, 400, c.dim);
-        ui.right(&countdown(t.duration as i64), r, 11.5, 400, c.dim);
+        ui.text(&countdown(now as i64), r, 11.5, 400, on.dim);
+        ui.right(&countdown(t.duration as i64), r, 11.5, 400, on.dim);
     }
     // A film has nothing before and after it, but one wants to go back a little.
     let steps = t.can_seek && !t.can_prev && !t.can_next;
@@ -274,9 +334,9 @@ pub fn body(ui: &mut Ui) {
     }
     let mut switch = |x: f32, glyph: char, label: &str, on: bool, cmd: Cmd| {
         let r = at(x);
-        ui.p.icon(glyph, r, 14.0, if on { tint } else { c.dim });
+        ui.p.icon(glyph, r, 14.0, if on { lit } else { ui.c.dim });
         if on {
-            ui.p.circle(r.cx(), r.bottom() - 3.0, 1.6, tint);
+            ui.p.circle(r.cx(), r.bottom() - 3.0, 1.6, lit);
         }
         ui.spot(r, label, 16.0, Act::Media(cmd)).role = Role::Toggle(on);
     };
@@ -286,6 +346,7 @@ pub fn body(ui: &mut Ui) {
     if let Some(m) = t.repeat {
         switch(96.0, if m == Repeat::One { g::REPEAT_ONE } else { g::REPEAT }, tr("Repeat"), m != Repeat::Off, Cmd::Repeat);
     }
+    ui.c = c;
 
     if let (Some(r), Some(s)) = (p.volume, volume(st, t)) {
         let (sign, line, _) = loud(r);
@@ -328,16 +389,22 @@ pub fn piece(ui: &mut Ui, key: &str) {
     let kind = key.split(':').next().unwrap_or("");
     match kind {
         "tint" => {
-            ui.p.fill(a, CARD, music_color(st).alpha(0.17));
+            match st.ground() {
+                Some(g) => {
+                    ui.p.fill(a, CARD, Color::BLACK);
+                    ui.p.image(&g.picture, a, CARD, 1.0 - g.veil);
+                }
+                None => ui.p.fill(a, CARD, music_color(st).alpha(0.17)),
+            }
             ui.edge(a, CARD);
         }
         "song" => {
-            // Two lines for a long name, if there is no album to be told.
-            let two = t.album.is_empty() && ui.p.measure(&t.title, 15.0, 600) > a.w;
-            let h = 20.0 + if two { 20.0 } else { 0.0 } + if t.artist.is_empty() { 0.0 } else { 18.0 } + if t.album.is_empty() { 0.0 } else { 18.0 };
+            let c = on_picture(st, c);
+            let (_, h, two) = song(ui, t, a.w);
+            let high = name_line(st);
             let mut r = a.center(a.w, h);
-            let title = r.cut_top(if two { 40.0 } else { 20.0 });
-            ui.p.text(&t.title, title, smooth_compose::TextStyle { size: 15.0, weight: 600, align: Align::Left, color: c.text, wrap: two });
+            let title = r.cut_top(if two { high * 2.0 } else { high });
+            ui.p.text(&t.title, title, smooth_compose::TextStyle { size: size_of(st), weight: 600, align: Align::Left, color: c.text, wrap: two });
             if !t.artist.is_empty() {
                 ui.text(&t.artist, r.cut_top(18.0), 12.5, 400, c.dim);
             }
@@ -348,9 +415,8 @@ pub fn piece(ui: &mut Ui, key: &str) {
         "volume" => {
             let Some(s) = volume(st, t) else { return };
             ui.plate(a, CARD.min(a.h / 2.0), c.card);
-            let (sign, line, number) = loud(a);
+            let (sign, _, number) = loud(a);
             ui.p.icon(if s.muted { g::MUTE } else { g::VOLUME[3] }, sign, 14.0, c.dim);
-            ui.p.fill(tube(line), 3.0, c.track);
             ui.right(&if s.muted { tr("Muted").to_string() } else { percent(s.volume) }, number, 11.5, 400, c.dim);
         }
         "more" => {

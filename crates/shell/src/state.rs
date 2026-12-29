@@ -62,6 +62,8 @@ pub struct Art {
     pub title: String,
     pub source: Arc<Pixels>,
     pub picture: Rc<Bitmap>,
+    /// How much black it needs over it to be a ground for words.
+    pub veil: f32,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quick {
@@ -790,12 +792,17 @@ impl State {
     pub fn art(&self, app: &str, title: &str) -> Option<Rc<Bitmap>> {
         self.arts.get(app).filter(|a| a.title == title).map(|a| a.picture.clone())
     }
+    /// The cover of what plays now, to lie below the words about it.
+    pub fn ground(&self) -> Option<&Art> {
+        let t = self.track.as_ref()?;
+        self.arts.get(&t.app).filter(|a| a.title == t.title)
+    }
     /// Keep the cover of a player. Without one it keeps what it had, as long as it plays the same.
     pub fn keep_art(&mut self, app: &str, title: &str, p: Option<&Arc<Pixels>>) {
         match p {
             Some(p) if self.arts.get(app).is_some_and(|a| Arc::ptr_eq(&a.source, p)) => self.arts.get_mut(app).unwrap().title = title.into(),
             Some(p) => {
-                self.arts.insert(app.into(), Art { title: title.into(), source: p.clone(), picture: Bitmap::new(p.w, p.h, p.bgra.clone()) });
+                self.arts.insert(app.into(), Art { title: title.into(), source: p.clone(), picture: Bitmap::new(p.w, p.h, p.bgra.clone()), veil: smooth_core::color::veil(&p.rgba()) });
             }
             None if self.arts.get(app).is_some_and(|a| a.title != title) => {
                 self.arts.remove(app);

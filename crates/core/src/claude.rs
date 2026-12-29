@@ -25,6 +25,8 @@ pub struct News {
     pub transcript: String,
     /// What it wants to do, when it can be allowed from here.
     pub ask: Option<Ask>,
+    /// What it wants to know now that it is done. The Claude app shows that in a box of its own, and only there it can be answered.
+    pub next: Option<Question>,
     /// The model it uses, and how many tokens that can keep in mind. Not every moment tells.
     pub model: String,
     pub window: u64,
@@ -195,6 +197,39 @@ pub fn settled(tail: &str, ask: &Ask, at: i64) -> bool {
         .filter(|v| v.get("timestamp").and_then(crate::usage::moment).is_some_and(|t| t >= at - 1))
         .any(|v| v.get("type").and_then(Value::as_str) == Some("call-started") && is(&v) || parts(&v).iter().any(|b| b.get("tool_use_id").is_some_and(|i| ids.contains(i))))
 }
+/// The question a session has left at the end of its turn, from the end of the conversation: it calls a tool that shows it.
+pub fn left(tail: &str) -> Option<Question> {
+    const TOOL: &str = "mcp__ccd_turn__wrap_up";
+    for l in tail.lines().rev().filter(|l| l.contains(TOOL) || l.contains("\"user\"")) {
+        let Ok(v) = serde_json::from_str::<Value>(l) else { continue };
+        let is = |k: &str| v.get(k).and_then(Value::as_bool) == Some(true);
+        if is("isSidechain") || is("isMeta") {
+            continue;
+        }
+        let parts = || v.pointer("/message/content").and_then(Value::as_array).into_iter().flatten();
+        let of = |b: &Value, k: &str| b.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+        match v.get("type").and_then(Value::as_str) {
+            // Before that is another turn.
+            Some("user") if !parts().any(|b| of(b, "type") == "tool_result") => return None,
+            Some("assistant") => {
+                let Some(input) = parts().find(|b| of(b, "name") == TOOL).and_then(|b| b.get("input")) else { continue };
+                let text = of(input, "ask");
+                let all = |k: &str| input.get(k).and_then(Value::as_array).into_iter().flatten();
+                // What the app itself can do has a name of its own there: `create_pr`.
+                let label = |a: &Value| {
+                    let w = Some(of(a, "label")).filter(|l| !l.is_empty()).unwrap_or_else(|| of(a, "action").replace('_', " "));
+                    let mut c = w.chars();
+                    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+                };
+                let answers = all("actions").map(|a| (label(a), of(a, "line")));
+                let options = answers.chain(all("steps").map(|s| (of(s, "text"), String::new()))).filter(|o| !o.0.is_empty()).take(5).collect();
+                return (!text.is_empty()).then_some(Question { text, options, many: false });
+            }
+            _ => {}
+        }
+    }
+    None
+}
 /// The model's name the way conversations have it.
 pub fn model(name: &str) -> &str {
     name.split('[').next().unwrap_or(name)
@@ -245,6 +280,8 @@ pub struct Session {
     /// Since when, in seconds since 1970.
     pub since: i64,
     pub ask: Option<Ask>,
+    /// As in `News`.
+    pub next: Option<Question>,
     /// The tokens it has in mind and how many there can be; 0 if nobody has said.
     pub context: Option<(u64, u64)>,
     /// The model of its last answer.
@@ -286,6 +323,7 @@ impl Session {
             text: String::new(),
             since,
             ask: None,
+            next: None,
             context: None,
             model: String::new(),
             visited,
@@ -297,12 +335,13 @@ impl Session {
             // Nothing is written while it waits: once something is, it has got its answer.
             // But while it wants to be allowed something, others of its tools may go on; that has an end of its own.
             Phase::Working => n.ask.is_some() || n.phase.waits() && at >= self.since && written <= at + 2,
-            Phase::Idle => matches!(n.phase, Phase::Done | Phase::Failed),
+            Phase::Idle => matches!(n.phase, Phase::Done | Phase::Failed) || n.next.is_some(),
             _ => n.phase.waits() && at + 15 >= self.since,
         };
         if news {
             self.text = n.text.clone();
             self.ask = n.ask.clone();
+            self.next = n.next.clone();
             if !self.phase.waits() {
                 (self.phase, self.since) = (n.phase, at);
             }
@@ -313,7 +352,8 @@ impl Session {
     pub fn counts(&self, now: i64, gone: Option<i64>) -> bool {
         /// How long an answer is news.
         const NEWS: i64 = 3600;
-        if self.phase.waits() {
+        // What it wants to know at the end can wait, and the user may never answer it.
+        if self.phase.waits() && self.next.is_none() {
             return true;
         }
         let rests = self.phase != Phase::Working;
@@ -423,6 +463,7 @@ pub fn read(json: &str) -> Option<News> {
         host: String::new(),
         transcript: s("/transcript_path").into(),
         ask: ask.clone(),
+        next: None,
         model: model(s("/model")).into(),
         window: v.pointer("/context_window/context_window_size").and_then(Value::as_u64).unwrap_or(0),
     })
@@ -455,6 +496,12 @@ fn line(text: &str) -> String {
 }
 
 impl News {
+    /// It is done, but has left a question.
+    pub fn leave(&mut self, q: Question) {
+        let options = q.options.iter().map(|(l, d)| if d.is_empty() { format!("\n• {l}") } else { format!("\n• {l}: {d}") }).collect::<String>();
+        (self.phase, self.text, self.full) = (Phase::Question, line(&q.text), q.text.clone() + &options);
+        self.next = Some(q);
+    }
     pub fn to_json(&self) -> String {
         let phase = match self.phase {
             Phase::Question => "question",
@@ -463,9 +510,10 @@ impl News {
             Phase::Failed => "failed",
             Phase::Working | Phase::Idle => "working",
         };
-        json!({"session": self.session, "phase": phase, "project": self.project, "text": self.text, "full": self.full, "name": self.name, "pids": self.pids, "host": self.host, "transcript": self.transcript, "model": self.model, "window": self.window,
+        let one = |q: &Question| json!({"question": q.text, "multiSelect": q.many, "options": q.options.iter().map(|o| json!({"label": o.0, "description": o.1})).collect::<Vec<_>>()});
+        json!({"session": self.session, "phase": phase, "project": self.project, "text": self.text, "full": self.full, "name": self.name, "pids": self.pids, "host": self.host, "transcript": self.transcript, "model": self.model, "window": self.window, "next": self.next.as_ref().map(one),
             "ask": self.ask.as_ref().map(|a| {
-                let q: Vec<_> = a.questions.iter().map(|q| json!({"question": q.text, "multiSelect": q.many, "options": q.options.iter().map(|o| json!({"label": o.0, "description": o.1})).collect::<Vec<_>>()})).collect();
+                let q: Vec<_> = a.questions.iter().map(one).collect();
                 json!({"key": a.key, "tool": a.tool, "what": a.what, "most": a.most, "questions": q})
             })}).to_string()
     }
@@ -485,8 +533,14 @@ impl News {
             Some(Ask { key: s("key")?, tool: s("tool")?, what: s("what")?, most: a.get("most")?.as_u64()?, questions: questions(a).unwrap_or_default() })
         });
         let window = v.get("window").and_then(Value::as_u64).unwrap_or(0);
+        let next = v.get("next").and_then(|q| {
+            let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+            let options = q.get("options")?.as_array()?.iter().map(|o| (s(o, "label"), s(o, "description"))).collect();
+            Some(Question { text: q.get("question")?.as_str()?.into(), options, many: false })
+        });
         Some(News {
             ask,
+            next,
             window,
             model: s("model")?,
             session: s("session")?,
@@ -699,6 +753,7 @@ mod tests {
             host: "".into(),
             transcript: "".into(),
             ask: None,
+            next: None,
             model: "".into(),
             window: 0,
         };
@@ -716,6 +771,7 @@ mod tests {
                 text: "".into(),
                 since: 100,
                 ask: None,
+                next: None,
                 context: None,
             };
             s.told(&news(p), at, written);
@@ -735,6 +791,7 @@ mod tests {
             text: "".into(),
             since: 100,
             ask: None,
+            next: None,
             context: None,
         };
         s.told(&News { ask: ask.clone(), ..news(Phase::Approval) }, 120, 130);
@@ -763,6 +820,7 @@ mod tests {
             text: "".into(),
             since,
             ask: None,
+            next: None,
             context: None,
         };
         let mut all = [s("a", Phase::Idle, 9), s("b", Phase::Working, 1), s("c", Phase::Working, 2), s("d", Phase::Question, 0)];
@@ -836,5 +894,32 @@ mod tests {
         let done = line(json!({"type": "user", "timestamp": "2026-01-01T00:01:00Z", "message": {"content": [{"type": "tool_result", "tool_use_id": "t"}]}}));
         let at = crate::usage::moment(&json!("2026-01-01T00:00:00Z")).unwrap();
         assert!(!settled(&asked, &a, at) && settled(&(asked + &done), &a, at));
+    }
+
+    #[test]
+    fn a_question_at_the_end_of_a_turn() {
+        let said = |t: &str| json!({"type": "user", "message": {"content": t}}).to_string();
+        let result = json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "a", "content": "ok"}]}}).to_string();
+        let wrap = |input: Value| json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "a", "name": "mcp__ccd_turn__wrap_up", "input": input}]}}).to_string();
+        let end = json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "Done."}]}}).to_string();
+        let asks = wrap(json!({"recap": "r", "ask": "What next?", "actions": [{"label": "Fix it", "line": "All of it"}, {"action": "create_pr"}]}));
+        let q = left(&[&said("go"), &asks, &result, &end].map(String::as_str).join("\n")).unwrap();
+        assert_eq!((q.text.as_str(), &q.options), ("What next?", &vec![("Fix it".into(), "All of it".into()), ("Create pr".into(), String::new())]));
+        let steps = wrap(json!({"ask": "Go on?", "steps": [{"text": "Paint", "number": 2}]}));
+        assert_eq!(left(&steps).unwrap().options, [("Paint".to_string(), String::new())]);
+        // Answered, nothing asked, nothing there.
+        assert_eq!(left(&[asks.as_str(), &result, &said("fix it"), &end].join("\n")), None);
+        assert_eq!(left(&wrap(json!({"recap": "r"}))), None);
+        assert_eq!(left(&end), None);
+
+        let mut n = read(&json!({"hook_event_name": "Stop", "session_id": "s", "last_assistant_message": "Done."}).to_string()).unwrap();
+        n.leave(q);
+        assert_eq!((n.phase, n.text.as_str(), n.full.as_str()), (Phase::Question, "What next?", "What next?\n• Fix it: All of it\n• Create pr"));
+        assert_eq!(News::from_json(&n.to_json()), Some(n.clone()));
+        let mut s = Session::read(&json!({"sessionId": "s", "pid": 1, "status": "idle", "hostSessionId": "local_1", "statusUpdatedAt": 1000}).to_string()).unwrap();
+        s.told(&n, 100, 100);
+        assert_eq!((s.phase, s.since, s.next.is_some()), (Phase::Question, 100, true));
+        // It can be taken off the list, and goes by itself after an hour.
+        assert_eq!((s.counts(200, None), s.counts(200, Some(150)), s.counts(100 + 3601, None)), (true, false, false));
     }
 }

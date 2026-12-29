@@ -160,7 +160,8 @@ pub fn cells(st: &State, most: usize) -> (Vec<Cell>, usize) {
         let t = st.trails.get(&s.id);
         let (line, task) = if s.phase.waits() && told {
             let words = if s.phase == Phase::Approval { tr("Wants your permission") } else { tr("Has a question") };
-            (Line::new(g::IMPORTANT, words, String::new(), Tone::Wants), None)
+            let about = Some(s.text.clone()).filter(|t| s.phase == Phase::Question && !t.is_empty());
+            (Line::new(g::IMPORTANT, words, String::new(), Tone::Wants), about)
         } else if let Some(f) = flash.filter(|f| f.session == s.id) {
             (f.line.clone(), None)
         } else if s.phase == Phase::Working {
@@ -181,6 +182,8 @@ pub fn cells(st: &State, most: usize) -> (Vec<Cell>, usize) {
     let cell = |(line, task, name, ..): (Line, Option<String>, String, i64, &str)| {
         let (top, below) = match task {
             _ if !alone => (name, task.unwrap_or_else(|| line.words.clone())),
+            // That it asks comes before what it asks.
+            Some(t) if line.tone == Tone::Wants => (line.words.clone(), t),
             Some(t) => (t, line.words.clone()),
             None => (line.words.clone(), name),
         };

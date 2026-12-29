@@ -43,14 +43,18 @@ Clique em uma parte da barra e o cartão dela se abre. As imagens usam dados de 
 
 ![Textos, imagens e arquivos copiados](docs/images/copiados.webp)
 
+### Alt+Tab
+
+Um carrossel com as janelas ao vivo. Segure <kbd>Alt</kbd>, aperte <kbd>Tab</kbd> para girar e solte para escolher. Digite para filtrar.
+
+![Carrossel com a janela escolhida na frente e as outras dos lados](docs/images/alt-tab.webp)
+
 ### Janelas e aplicativos
 
 | **Arrumar as janelas** | **Opções do aplicativo** | **Status do Teams** |
 |:---:|:---:|:---:|
 | ![Mapa das janelas abertas e as formas de arrumá-las](docs/images/janelas.webp) | ![Menu do botão direito em um aplicativo](docs/images/aplicativo.webp) | ![Menu com os status do Teams](docs/images/teams.webp) |
 | Escolha um desenho e tudo vai para o lugar. Arraste no mapa para trocar duas janelas ou levar a outro monitor. **Desfazer** devolve como estava. | Botão direito no ícone: nova janela, fixar, trocar o ícone, fechar tudo. | Botão direito no ícone do Teams: mude o status sem abrir o programa. |
-
-O <kbd>Alt</kbd>+<kbd>Tab</kbd> também é nosso: um carrossel com as janelas ao vivo.
 
 ### Claude Code
 

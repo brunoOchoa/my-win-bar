@@ -50,6 +50,12 @@ pub fn run(args: &[String]) -> Result<()> {
         };
         let mut st = demo(skin, val("wall"), val("accent").and_then(Color::parse));
         let name = args.first().map_or("bar", |s| s.as_str());
+        let cover = |st: &mut State| {
+            if let Some(p) = val("cover").and_then(|p| os::image::load(p, 640).ok()) {
+                let tint = smooth_core::color::accent(&p.rgba());
+                st.cover = Some((Arc::new(p.clone()), Bitmap::new(p.w, p.h, p.bgra), tint));
+            }
+        };
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
             let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && *a != "black" && smooth_core::i18n::find(a).is_none() && !a.contains('=')).collect();
@@ -61,14 +67,12 @@ pub fn run(args: &[String]) -> Result<()> {
             let staged = || {
                 let mut st = demo(skin, None, val("accent").and_then(Color::parse));
                 st.notes[0].face = val("face").map(|f| smooth_core::toast::Face { path: f.into(), round: true });
-                if let Some(p) = val("cover").and_then(|p| os::image::load(p, 640).ok()) {
-                    let tint = smooth_core::color::accent(&p.rgba());
-                    st.cover = Some((Arc::new(p.clone()), Bitmap::new(p.w, p.h, p.bgra), tint));
-                }
+                cover(&mut st);
                 st
             };
             return layers(&gfx, staged, icons, &dir, &names, scale);
         }
+        cover(&mut st);
         let Some(list) = pick(&mut st, name) else {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
@@ -121,6 +125,29 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.alerts.claude = Agents::All;
             return Some(vec![]);
         }
+        // It has come to its end and left a question.
+        "told-next" | "sessions-next" | "bar-next" => {
+            st.cfg.alerts.claude = Agents::All;
+            st.apps.push(os::apps::App { id: "Claude".into(), name: "Claude".into(), ..Default::default() });
+            st.accounts.truncate(1);
+            let option = |l: &str, d: &str| (l.to_string(), d.to_string());
+            let options = vec![
+                option("Save it", "Commits the new railing and sends it"),
+                option("Paint more", "Goes on with the benches, nothing is sent"),
+                option("Another blue", "Shows three lighter ones first"),
+            ];
+            let mut n = smooth_core::claude::read(r#"{"hook_event_name":"Stop","session_id":"a","cwd":"/harbour"}"#)?;
+            n.leave(smooth_core::claude::Question { text: "How does the pier look?".into(), options, many: false });
+            n.name = "Colours of the pier".into();
+            let s = &mut st.sessions[0];
+            (s.phase, s.text, s.ask, s.next) = (n.phase, n.text.clone(), None, n.next.clone());
+            if name == "bar-next" {
+                st.sessions.truncate(1);
+                return Some(vec![]);
+            }
+            st.told = (name == "told-next").then_some(n);
+            What::Widget(Island::Ai)
+        }
         "sessions" | "sessions-ask" => {
             if name == "sessions-ask" {
                 let options = ["Harbour blue", "Something lighter"].map(|o| (o.to_string(), "As on the old photos".to_string())).to_vec();
@@ -156,6 +183,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     host: String::new(),
                     transcript: String::new(),
                     ask,
+                    next: None,
                     model: String::new(),
                     window: 0,
                 };
@@ -198,6 +226,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 host: String::new(),
                 transcript: String::new(),
                 ask,
+                next: None,
                 model: String::new(),
                 window: 0,
             });
@@ -615,6 +644,12 @@ fn glass(p: &mut Painter, st: &State, what: &What, r: Rect) {
 pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     let mut out = Out::default();
     p.inner(r, |p| {
+        p.clip(rect(0.0, 0.0, 0.0, 0.0));
+        let mut ui = Ui::new(p, st, ctx);
+        views::draw(&mut ui, w);
+        let low = ui.out.pieces;
+        p.unclip();
+        crate::ui::grounds(&mut Ui::new(p, st, ctx), &low);
         let mut ui = Ui::new(p, st, ctx);
         views::draw(&mut ui, w);
         out = ui.out;
@@ -647,22 +682,24 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         if let Some((r, h)) = out.body {
             p.clip(r);
             p.inner(rect(r.x, r.y, r.w, h), |p| {
+                let piece = |p: &mut Painter, i: &Piece| {
+                    crate::ui::grounds(&mut Ui::new(p, st, ctx), std::slice::from_ref(i));
+                    p.inner(i.r, |p| views::piece(&mut Ui::new(p, st, ctx), w, &i.key));
+                };
+                // What lies below the list has to be known before the list is painted.
+                p.clip(rect(0.0, 0.0, 0.0, 0.0));
+                let mut ui = Ui::new(p, st, ctx);
+                views::body(&mut ui, w);
+                let grounds = ui.out.pieces;
+                p.unclip();
+                grounds.iter().filter(|i| i.under).for_each(|i| piece(p, i));
                 let mut ui = Ui::new(p, st, ctx);
                 views::body(&mut ui, w);
                 let o = ui.out;
                 if let Some((r, q)) = o.flow {
                     p.fill(r, q, st.pal.accent.alpha(0.24));
                 }
-                // On screen a ground lies below the list. Here it comes after it, which with so little colour is almost the same.
-                for i in &o.pieces {
-                    p.inner(i.r, |p| {
-                        let mut ui = Ui::new(p, st, ctx);
-                        views::piece(&mut ui, w, &i.key);
-                        if let Some((b, v)) = i.level {
-                            ui.level(b, v, i.tint);
-                        }
-                    });
-                }
+                o.pieces.iter().filter(|i| !i.under).for_each(|i| piece(p, i));
                 if let Some((r, q)) = o.ring {
                     p.stroke(r, q, 2.0, st.pal.accent);
                 }
@@ -912,6 +949,7 @@ fn demo(skin: Skin, wall: Option<&str>, accent: Option<Color>) -> State {
         text: text.into(),
         since: utc - ago,
         ask: None,
+        next: None,
         context: Some((ago as u64 * 97 + 31_000, if ago > 5000 { 0 } else { 1_000_000 })),
         model: if ago > 1000 { "claude-sonnet-5-6" } else { "claude-opus-5-6" }.into(),
     };

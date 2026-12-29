@@ -1,7 +1,7 @@
 //! Small things that move on top of painted content. The compositor runs all of them; once
 //! started they cost the program nothing. Sizes are physical pixels.
 use crate::gfx::{Gfx, Layer};
-use crate::glass::{fade, go, put, span, ui_color};
+use crate::glass::{fade, go, put, scale, span, ui_color};
 use crate::painter::TextStyle;
 use smooth_motion::Spring;
 use smooth_shapes::color::Color;
@@ -115,6 +115,129 @@ impl Frame {
             fade(&self.visual, None, 0.0, time, Duration::ZERO)?;
         }
         Ok(())
+    }
+}
+
+/// The drop a line is held by. It swells out of the end of the colour and sinks back into it.
+pub struct Bead {
+    /// As wide as the line, so that nothing of it is seen beyond.
+    pub visual: ContainerVisual,
+    ball: ShapeVisual,
+    shapes: [CompositionSpriteShape; 2],
+    wide: f32,
+    /// How small it is while nobody sees it.
+    flat: f32,
+    at: Cell<Option<f32>>,
+    out: Cell<bool>,
+}
+impl Bead {
+    /// `line` in pixels, and how wide the drop on it is. On a line that is higher than that it is only a bright spot.
+    pub fn new(gfx: &Gfx, line: Rect, wide: f32, cols: [Color; 2]) -> Result<Bead> {
+        let c = &gfx.compositor;
+        let visual = c.CreateContainerVisual()?;
+        let ball = c.CreateShapeVisual()?;
+        let side = wide * 3.0;
+        ball.SetSize(v2(side, side))?;
+        ball.SetCenterPoint(v3(side / 2.0, side / 2.0))?;
+        ball.SetOpacity(0.0)?;
+        let inside = line.h > wide;
+        let body = if inside {
+            let dot = c.CreateEllipseGeometry()?;
+            dot.SetRadius(v2(wide / 2.0, wide / 2.0))?;
+            c.CreateSpriteShapeWithGeometry(&dot)?
+        } else {
+            c.CreateSpriteShapeWithGeometry(&c.CreatePathGeometryWithPath(&crate::goo::path(gfx, &[smooth_goo::bead(wide / 2.0, line.h / 2.0)])?)?)?
+        };
+        let eye = c.CreateEllipseGeometry()?;
+        eye.SetRadius(v2(wide * 0.18, wide * 0.18))?;
+        let eye = c.CreateSpriteShapeWithGeometry(&eye)?;
+        for s in [&body, &eye] {
+            s.SetOffset(v2(side / 2.0, side / 2.0))?;
+            ball.Shapes()?.Append(s)?;
+        }
+        visual.Children()?.InsertAtTop(&ball)?;
+        // What it draws after itself ends with the line. Its own edge is soft and needs a little more than that.
+        visual.SetClip(&c.CreateInsetClipWithInsets(-1.0, 0.0, -wide, 0.0)?)?;
+        let b = Bead { visual, ball, shapes: [body, eye], wide, flat: if inside { 0.1 } else { line.h / wide }, at: Cell::new(None), out: Cell::new(false) };
+        b.color(gfx, cols)?;
+        Ok(b)
+    }
+    pub fn color(&self, gfx: &Gfx, cols: [Color; 2]) -> Result<()> {
+        self.shapes.iter().zip(cols).try_for_each(|(s, col)| s.SetFillBrush(&gfx.compositor.CreateColorBrushWithColor(ui_color(col))?))
+    }
+    /// Along the line, to where `ball` is.
+    pub fn go(&self, line: Rect, ball: Rect, on: Option<Spring>) -> Result<()> {
+        let side = self.wide * 3.0;
+        self.visual.SetOffset(v3(line.x, line.cy() - side / 2.0))?;
+        self.visual.SetSize(v2(line.w, side))?;
+        let x = ball.cx() - line.x - side / 2.0;
+        if self.at.replace(Some(x)) != Some(x) {
+            glide(&self.ball, x, 0.0, on)?;
+        }
+        Ok(())
+    }
+    /// Swell out of the line, or sink back into it.
+    pub fn show(&self, out: bool, on: Option<Spring>, time: Duration) -> Result<()> {
+        if self.out.replace(out) == out {
+            return Ok(());
+        }
+        let flat = self.flat;
+        let (from, to) = if out { (Some(flat), 1.0) } else { (None, flat) };
+        scale(&self.ball, from, to, on, Duration::ZERO)?;
+        // Going back it is seen until it is no higher than the line.
+        fade(&self.ball, None, out as u8 as f32, time / 3, if out { Duration::ZERO } else { time })
+    }
+}
+
+/// A place that fills with colour when it is switched on: that wells up in one point of it, and runs back there.
+pub struct Well {
+    pub visual: ContainerVisual,
+    geo: CompositionRoundedRectangleGeometry,
+    base: SpriteVisual,
+    drop: ShapeVisual,
+    round: CompositionEllipseGeometry,
+    shape: CompositionSpriteShape,
+    is: Cell<Option<(bool, f32)>>,
+}
+impl Well {
+    pub fn new(gfx: &Gfx) -> Result<Well> {
+        let c = &gfx.compositor;
+        let visual = c.CreateContainerVisual()?;
+        let geo = c.CreateRoundedRectangleGeometry()?;
+        visual.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
+        let (base, drop) = (c.CreateSpriteVisual()?, c.CreateShapeVisual()?);
+        let round = c.CreateEllipseGeometry()?;
+        let shape = c.CreateSpriteShapeWithGeometry(&round)?;
+        drop.Shapes()?.Append(&shape)?;
+        visual.Children()?.InsertAtTop(&base)?;
+        visual.Children()?.InsertAtTop(&drop)?;
+        Ok(Well { visual, geo, base, drop, round, shape, is: Cell::new(None) })
+    }
+    pub fn color(&self, gfx: &Gfx, base: Color, col: Color) -> Result<()> {
+        self.base.SetBrush(&gfx.compositor.CreateColorBrushWithColor(ui_color(base))?)?;
+        self.shape.SetFillBrush(&gfx.compositor.CreateColorBrushWithColor(ui_color(col))?)
+    }
+    /// How large it is, and where in it the colour comes from.
+    pub fn place(&self, size: (f32, f32), radius: f32, from: (f32, f32)) -> Result<()> {
+        let s = v2(size.0, size.1);
+        self.visual.SetSize(s)?;
+        self.base.SetSize(s)?;
+        self.drop.SetSize(s)?;
+        self.geo.SetSize(s)?;
+        self.geo.SetCornerRadius(v2(radius, radius))?;
+        self.shape.SetOffset(v2(from.0, from.1))
+    }
+    pub fn fill(&self, on: bool, size: (f32, f32), from: (f32, f32), spring: Option<Spring>) -> Result<()> {
+        // As far as the furthest corner.
+        let far = from.0.max(size.0 - from.0).hypot(from.1.max(size.1 - from.1)) + 1.0;
+        let was = self.is.replace(Some((on, far)));
+        if was == Some((on, far)) {
+            return Ok(());
+        }
+        let to = if on { far } else { 0.0 };
+        let spring = spring.filter(|_| was.is_some());
+        // Coming back it starts at the edge, not beyond.
+        [h!("Radius.X"), h!("Radius.Y")].into_iter().try_for_each(|n| go(&self.round, n, None, to, spring, Duration::ZERO))
     }
 }
 

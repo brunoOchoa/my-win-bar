@@ -462,6 +462,30 @@ impl Cling {
     }
 }
 
+/// A drop at the end of the colour in a line, seen from its middle: round in front, and behind it the line rises into it.
+/// `thin` is half as high as the line. What it leaves behind runs out to nothing, so the line keeps its own round end.
+pub fn bead(radius: f32, thin: f32) -> Contour {
+    let back = radius * 1.95;
+    // Where the round part begins, and which way it goes there.
+    let (sin, cos) = 0.75f32.sin_cos();
+    let meets = (-radius * cos, -radius * sin);
+    let pull = (meets.0 - sin * radius * 0.5, meets.1 + cos * radius * 0.5);
+    let rise = |t: f32| {
+        let u = 1.0 - t;
+        let mix = |a: f32, b: f32, c: f32, d: f32| u * u * u * a + 3.0 * u * u * t * b + 3.0 * u * t * t * c + t * t * t * d;
+        (mix(-back, -back * 0.72, pull.0, meets.0), mix(-thin, -thin, pull.1, meets.1))
+    };
+    let up: Vec<_> = (0..12).map(|i| rise(i as f32 / 12.0)).collect();
+    let (from, n) = (std::f32::consts::PI + 0.75, 48);
+    let span = std::f32::consts::TAU - 1.5;
+    let round = (0..=n).map(|i| {
+        let (s, c) = (from + span * i as f32 / n as f32).sin_cos();
+        (radius * c, radius * s)
+    });
+    let down = up.iter().rev().map(|p| (p.0, -p.1));
+    up.iter().copied().chain(round).chain(down).chain([(-radius * 0.5, 0.0)]).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -476,6 +500,17 @@ mod tests {
         [a.0 - b.0, a.1 - b.1, a.2 - b.2, a.3 - b.3].iter().all(|d| d.abs() < 0.6)
     }
 
+    #[test]
+    fn a_bead_is_as_high_as_it_should_be_and_sits_even_on_its_line() {
+        let b = bead(11.0, 4.0);
+        let far = |f: fn(f32, f32) -> f32, of: fn(&(f32, f32)) -> f32| b.iter().map(of).reduce(f).unwrap();
+        assert!((far(f32::max, |p| p.0) - 11.0).abs() < 0.1);
+        assert!((far(f32::max, |p| p.1) - 11.0).abs() < 0.1 && (far(f32::min, |p| p.1) + 11.0).abs() < 0.1);
+        // It leaves the line without a step.
+        assert_eq!(b[0].1, -4.0);
+        assert!((b[1].1 + 4.0).abs() < 0.3);
+        assert!(b.iter().all(|p| b.iter().any(|q| (p.0 - q.0).abs() < 0.01 && (p.1 + q.1).abs() < 0.01)));
+    }
     #[test]
     fn one_blob_is_itself() {
         let all = outline(&[ISLAND]);

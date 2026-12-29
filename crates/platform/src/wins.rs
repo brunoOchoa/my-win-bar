@@ -697,6 +697,22 @@ fn bubble_size(r: RECT, screen: RECT) -> bool {
     let ((w, h), (sw, sh)) = (size(r), size(screen));
     w > 0 && h > 0 && w * 3 < sw && h * 6 < sh
 }
+/// Task View, with all windows and desktops, lies over everything there is. Is `h` that, and can it be seen?
+pub fn overview(h: isize) -> bool {
+    let h = hwnd(h);
+    unsafe {
+        if !IsWindowVisible(h).as_bool() || !matches!(class(h).as_str(), ISLAND | "MultitaskingViewFrame") || cloaked(h) {
+            return false;
+        }
+        let mut r = RECT::default();
+        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        GetWindowRect(h, &mut r).is_ok() && GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut m).as_bool() && overview_size(r, m.rcMonitor)
+    }
+}
+/// All of the screen, but for a line at the edge at most.
+fn overview_size(r: RECT, screen: RECT) -> bool {
+    r.right - r.left >= screen.right - screen.left - 2 && (r.bottom - r.top) * 20 >= (screen.bottom - screen.top) * 19
+}
 fn is_bubble(h: HWND) -> bool {
     unsafe {
         let mut r = RECT::default();
@@ -896,6 +912,7 @@ mod tests {
         let screen = RECT { left: 1920, top: 0, right: 3840, bottom: 1080 };
         assert!(bubble_size(RECT { left: 2734, top: 960, right: 3026, bottom: 1037 }, screen));
         assert!(!bubble_size(screen, screen), "Task View");
+        assert!(overview_size(screen, screen) && !overview_size(RECT { left: 800, top: 900, right: 1100, bottom: 960 }, screen));
         assert!(!bubble_size(RECT { left: 2200, top: 300, right: 3500, bottom: 700 }, screen), "Alt+Tab");
         assert!(!bubble_size(RECT::default(), screen));
     }

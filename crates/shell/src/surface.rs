@@ -1,11 +1,11 @@
 //! A piece of glass together with what is in it. Painting happens only here; everything that
 //! moves is handed to the compositor.
 use crate::state::{Field, State, What};
-use crate::ui::{draw_sprite, Ctx, Drawn, Drops, Out, Spot, Sprite, Ui};
+use crate::ui::{draw_sprite, Ctx, Drawn, Drops, Out, Piece, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
 use smooth_compose::goo::{Buds, Flow};
-use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
+use smooth_compose::parts::{glide, soft_edges, Bead, Caret, Frame, Lens, Marquee, Wave, Well};
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
@@ -29,10 +29,6 @@ pub struct Cx<'a> {
     pub lens: &'a Lens,
 }
 
-/// The parts of a level are too thin for whole pixels: they would jump along it.
-fn level_px(r: Rect, k: f32) -> Rect {
-    rect(r.x * k, r.y * k, r.w * k, r.h * k)
-}
 const TILE: f32 = 480.0;
 /// Where strip `i` begins and how high it is. It ends on a whole pixel, or two strips would share one,
 /// and what is translucent would show a line there.
@@ -89,14 +85,118 @@ struct Body {
     /// How high its place has been. What leaves may still be seen below it.
     tall: f32,
     fitted: bool,
+    /// Where the covers on the page have been until now.
+    covers: Vec<(String, Rect)>,
 }
 /// A [`crate::ui::Piece`] on screen.
 struct Lively {
     holder: ContainerVisual,
     layer: Layer,
-    level: Option<[Frame; 2]>,
-    tint: Option<Color>,
+    line: Line,
+    well: Option<Well>,
     r: Rect,
+}
+/// What moves by itself below the painted part of a page.
+struct Ground {
+    holder: ContainerVisual,
+    line: Line,
+    well: Option<Well>,
+}
+/// The level of a piece: its line, what is in that, and the drop it is held by while the pointer is on it.
+struct Line {
+    level: Option<[Frame; 2]>,
+    bead: Option<Bead>,
+    colors: [Color; 3],
+    over: bool,
+    /// So little is in it that the drop would lie on the icon.
+    low: bool,
+}
+impl Line {
+    fn new() -> Line {
+        Line { level: None, bead: None, colors: [Color::BLACK; 3], over: false, low: false }
+    }
+    /// `painted`: the piece has it in its own picture, and only the drop is ours. `comes`: it fills up as it arrives.
+    fn set(&mut self, cx: &Cx, host: &ContainerVisual, p: &Piece, painted: bool, comes: bool) -> Result<()> {
+        let (k, m) = (cx.scale, cx.motion);
+        let Some((b, v)) = p.level else {
+            if let Some(d) = self.bead.take() {
+                host.Children()?.Remove(&d.visual)?;
+            }
+            return self.bare(host);
+        };
+        let r = px(p.r, k);
+        let to = crate::ui::level_parts(b, v, k);
+        let cols = crate::ui::level_colors(&cx.st.pal.panel(), p.tint, p.track);
+        let thick = crate::ui::thick(b);
+        let drop = if thick { [cols[2]; 2] } else { [cols[1], cols[2]] };
+        if self.bead.is_none() {
+            let d = Bead::new(cx.gfx, to[0], to[2].w, drop)?;
+            host.Children()?.InsertAtTop(&d.visual)?;
+            self.bead = Some(d);
+        }
+        let bead = self.bead.as_ref().unwrap();
+        if !painted && self.level.is_none() {
+            let part = |i: usize| Frame::new(cx.gfx, (r.w, r.h), 0.0, cols[i]);
+            let all = [part(0)?, part(1)?];
+            for (f, r) in all.iter().zip(crate::ui::level_parts(b, 0.0, k)) {
+                host.Children()?.InsertBelow(&f.visual, &bead.visual)?;
+                if comes {
+                    f.go(r, r.h / 2.0, None, Duration::ZERO)?;
+                }
+            }
+            self.level = Some(all);
+        }
+        if self.colors != cols {
+            self.colors = cols;
+            bead.color(cx.gfx, drop)?;
+            for (f, col) in self.level.iter().flatten().zip(cols) {
+                f.color(cx.gfx, col)?;
+            }
+        }
+        // A hand on it is followed at once; a jump flows.
+        let far = self.level.as_ref().and_then(|a| a[1].at()).map_or(0.0, |a| (a.w - to[1].w).abs());
+        let on = if comes { m.retreat() } else { m.retreat().filter(|_| far > 0.05 * b.w * k) };
+        for (f, r) in self.level.iter().flatten().zip(to) {
+            f.go(r, r.h / 2.0, on, Duration::ZERO)?;
+        }
+        bead.go(to[0], to[2], on)?;
+        self.low = thick && to[2].x < to[0].x + to[0].h;
+        if painted {
+            self.bare(host)?;
+        }
+        self.show(cx, self.over)
+    }
+    fn bare(&mut self, host: &ContainerVisual) -> Result<()> {
+        self.level.take().iter().flatten().try_for_each(|f| host.Children()?.Remove(&f.visual))
+    }
+    fn show(&mut self, cx: &Cx, over: bool) -> Result<()> {
+        self.over = over;
+        let (out, m) = (over && !self.low, cx.motion);
+        self.bead.as_ref().map_or(Ok(()), |d| d.show(out, if out { m.follow() } else { m.feedback() }, m.content_in()))
+    }
+}
+/// Whether the place `at` is that of the line in a piece, if it has one.
+fn on_line(p: &Piece, at: Option<Rect>) -> Option<bool> {
+    let (b, _) = p.level?;
+    Some(at.is_some_and(|r| r.contains(p.r.x + b.cx(), p.r.y + b.cy())))
+}
+/// Colour runs into a switch, or out of it.
+fn pour_into(cx: &Cx, host: &ContainerVisual, well: &mut Option<Well>, p: &Piece) -> Result<()> {
+    let k = cx.scale;
+    let Some(f) = p.fill else {
+        return well.take().map_or(Ok(()), |w| host.Children()?.Remove(&w.visual));
+    };
+    if well.is_none() {
+        let w = Well::new(cx.gfx)?;
+        host.Children()?.InsertAtBottom(&w.visual)?;
+        *well = Some(w);
+    }
+    let w = well.as_ref().unwrap();
+    let r = px(p.r, k);
+    let from = (f.from.0 * k, f.from.1 * k);
+    w.color(cx.gfx, f.cols[0], f.cols[1])?;
+    w.place((r.w, r.h), f.radius * k, from)?;
+    w.fill(f.on, (r.w, r.h), from, if f.on { cx.motion.panel() } else { cx.motion.feedback() })
 }
 
 impl Body {
@@ -107,7 +207,8 @@ impl Body {
         let clip = c.CreateContainerVisual()?;
         clip.SetOffset(Vector3 { X: a.x, Y: a.y, Z: 0.0 })?;
         clip.SetSize(Vector2 { X: a.w, Y: a.h })?;
-        clip.SetClip(&c.CreateInsetClip()?)?;
+        // At its sides nothing is cut off: what is round there has a soft edge.
+        clip.SetClip(&c.CreateInsetClipWithInsets(-4.0 * k, 0.0, -4.0 * k, 0.0)?)?;
         let scroller = c.CreateContainerVisual()?;
         clip.Children()?.InsertAtTop(&scroller)?;
         let hover = Frame::new(cx.gfx, (a.w, total * k), 0.0, cx.st.pal.glow)?;
@@ -139,6 +240,7 @@ impl Body {
             touched: None,
             tall: area.h,
             fitted: false,
+            covers: vec![],
         })
     }
     /// The same list, now longer or shorter: everything in it stays what it is.
@@ -216,7 +318,7 @@ impl Body {
                     } else {
                         self.scroller.Children()?.InsertBelow(&holder, &self.hover.visual)?;
                     }
-                    Lively { holder, layer, level: None, tint: p.tint, r }
+                    Lively { holder, layer, line: Line::new(), well: None, r }
                 }
             };
             l.holder.SetSize(Vector2 { X: r.w, Y: r.h })?;
@@ -224,7 +326,7 @@ impl Body {
                 let mut ui = Ui::new(q, cx.st, cx.ctx);
                 views::piece(&mut ui, w, &p.key);
                 if let Some((b, v)) = p.level.filter(|_| scrolls) {
-                    ui.level(b, v, p.tint);
+                    ui.level(b, v, p.tint, p.track);
                 }
             })?;
             let moved = l.r != r;
@@ -233,53 +335,31 @@ impl Body {
             }
             let comes = fresh && !first && !m.reduced;
             // What scrolls fades at the edges, and only pictures can do that.
-            match p.level.filter(|_| !scrolls) {
-                Some((b, v)) => {
-                    let (fill, knob) = Ui::level_parts(b, v);
-                    let begin = l.level.is_none();
-                    if begin {
-                        let [a, c] = crate::ui::level_colors(&cx.st.pal.panel(), p.tint);
-                        let two = [Frame::new(cx.gfx, (r.w, r.h), 0.0, a)?, Frame::new(cx.gfx, (r.w, r.h), 0.0, c)?];
-                        for f in &two {
-                            l.holder.Children()?.InsertAtTop(&f.visual)?;
-                        }
-                        if comes {
-                            // It fills up as it arrives.
-                            let (f, n) = Ui::level_parts(b, 0.0);
-                            two[0].go(level_px(f, k), f.h / 2.0 * k, None, Duration::ZERO)?;
-                            two[1].go(level_px(n, k), n.h / 2.0 * k, None, Duration::ZERO)?;
-                        }
-                        l.level = Some(two);
-                    }
-                    let [f, n] = l.level.as_ref().unwrap();
-                    if l.tint != p.tint {
-                        l.tint = p.tint;
-                        for (f, col) in [f, n].into_iter().zip(crate::ui::level_colors(&cx.st.pal.panel(), p.tint)) {
-                            f.color(cx.gfx, col)?;
-                        }
-                    }
-                    let to = level_px(knob, k);
-                    // A hand on it is followed at once; a jump flows.
-                    let far = n.at().map_or(0.0, |a| (a.x - to.x).abs());
-                    let on = if comes { m.retreat() } else { m.retreat().filter(|_| far > 0.05 * b.w * k) };
-                    f.go(level_px(fill, k), fill.h / 2.0 * k, on, Duration::ZERO)?;
-                    n.go(to, knob.h / 2.0 * k, on, Duration::ZERO)?;
-                }
-                None => {
-                    for f in l.level.take().into_iter().flatten() {
-                        l.holder.Children()?.Remove(&f.visual)?;
-                    }
-                }
-            }
+            l.line.set(cx, &l.holder, &p, scrolls, comes)?;
+            pour_into(cx, &l.holder, &mut l.well, &p)?;
             if fresh {
                 glide(&l.holder, r.x, r.y, None)?;
-                if comes && p.under {
+                let small = p.out_of.as_ref().and_then(|key| self.covers.iter().find(|c| c.0 == *key)).map(|c| px(c.1.offset(-self.area.x, self.scroll - self.area.y), k));
+                if let Some(small) = small.filter(|_| comes) {
+                    // It grows from where it was small, as wide as its shape asks for.
+                    let s = small.h / r.h;
+                    go(&l.holder, h!("Offset.X"), Some(small.cx() - r.w * s / 2.0), r.x, m.follow(), Duration::ZERO)?;
+                    go(&l.holder, h!("Offset.Y"), Some(small.y), r.y, m.follow(), Duration::ZERO)?;
+                    scale(&l.holder, Some(s), 1.0, m.follow(), Duration::ZERO)?;
+                    fade(&l.holder, Some(0.0), 1.0, m.content_in(), Duration::ZERO)?;
+                } else if comes && p.under {
                     fade(&l.holder, Some(0.0), 1.0, m.content_in() * 2, Duration::ZERO)?;
                 } else if comes {
                     // One after another they slip out from under what is above.
                     let after = m.content_in().mul_f32(0.3 * (1.0 + came as f32).min(6.0));
                     came += 1;
-                    go(&l.holder, h!("Offset.Y"), Some(r.y - 24.0 * k), r.y, m.panel(), after)?;
+                    if p.fill.is_some() {
+                        // A button swells where it is.
+                        l.holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: r.h / 2.0, Z: 0.0 })?;
+                        scale(&l.holder, Some(0.7), 1.0, m.follow(), after)?;
+                    } else {
+                        go(&l.holder, h!("Offset.Y"), Some(r.y - 24.0 * k), r.y, m.panel(), after)?;
+                    }
                     fade(&l.holder, Some(0.0), 1.0, m.content_in() * 2, after)?;
                 }
             } else if moved {
@@ -293,12 +373,15 @@ impl Body {
         for (key, l) in old {
             // A ground stays until the next one covers it.
             let ground = key.starts_with("tint");
-            let out = if ground { m.content_in() * 2 } else { out };
-            if !ground {
+            let (after, out) = if ground { (m.content_in() * 2, m.content_in()) } else { (Duration::ZERO, out) };
+            if l.well.is_some() {
+                l.holder.SetCenterPoint(Vector3 { X: l.r.w / 2.0, Y: l.r.h / 2.0, Z: 0.0 })?;
+                scale(&l.holder, None, 0.8, m.retreat(), Duration::ZERO)?;
+            } else if !ground {
                 go(&l.holder, h!("Offset.Y"), None, l.r.y - 14.0 * k, m.retreat(), Duration::ZERO)?;
             }
-            fade(&l.holder, None, 0.0, out, Duration::ZERO)?;
-            self.gone.push((l.holder, Instant::now() + out));
+            fade(&l.holder, None, 0.0, out, after)?;
+            self.gone.push((l.holder, Instant::now() + after + out));
         }
         Ok(())
     }
@@ -374,6 +457,14 @@ impl Body {
                     kids.Remove(&c.visual)?;
                 }
             }
+        }
+        Ok(())
+    }
+    /// The drop comes out of the line the pointer is on, and goes back into all others.
+    fn reach(&mut self, cx: &Cx, at: Option<Rect>) -> Result<()> {
+        for p in &self.out.pieces {
+            let (Some(on), Some(l)) = (on_line(p, at), self.pieces.get_mut(&p.key)) else { continue };
+            l.line.show(cx, on)?;
         }
         Ok(())
     }
@@ -462,6 +553,9 @@ pub struct Page {
     root: ContainerVisual,
     above: ContainerVisual,
     chrome: Layer,
+    /// Below what is painted.
+    low: ContainerVisual,
+    grounds: HashMap<String, Ground>,
     /// Painted with twice the detail, so that it stays sharp while it is larger.
     fine: bool,
     size: Rect,
@@ -489,6 +583,8 @@ impl Page {
         let c = &cx.gfx.compositor;
         let (root, above) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
         let chrome = cx.gfx.layer()?;
+        let low = c.CreateContainerVisual()?;
+        root.Children()?.InsertAtTop(&low)?;
         root.Children()?.InsertAtTop(&chrome.visual)?;
         glass.content.Children()?.InsertAtTop(&root)?;
         glass.above.Children()?.InsertAtTop(&above)?;
@@ -496,6 +592,8 @@ impl Page {
             root,
             above,
             chrome,
+            low,
+            grounds: HashMap::new(),
             fine: false,
             size: Rect::default(),
             body: None,
@@ -550,9 +648,11 @@ impl Page {
         }
         let mut out = Out::default();
         self.draw(cx, w, (at.w, at.h), &mut out)?;
+        let covers = self.out.sprites.iter().filter(|s| matches!(s.draw, Drawn::Art(..))).map(|s| (s.key.clone(), s.r)).collect();
         self.out = out;
         self.parts(cx)?;
         self.sprites(cx)?;
+        self.settle(cx)?;
         self.drops(cx)?;
         match self.out.body {
             Some((area, total)) => {
@@ -579,7 +679,9 @@ impl Page {
                     b.mark(k, None)?;
                     self.body = Some(b);
                 }
-                self.body.as_mut().unwrap().paint(cx, w, true)?;
+                let b = self.body.as_mut().unwrap();
+                b.covers = covers;
+                b.paint(cx, w, true)?;
             }
             None => {
                 if let Some(b) = self.body.take() {
@@ -700,6 +802,28 @@ impl Page {
         Ok(())
     }
 
+    /// What moves below the painted part: colour in switches and in thick lines.
+    fn settle(&mut self, cx: &Cx) -> Result<()> {
+        let mut old = std::mem::take(&mut self.grounds);
+        for p in &self.out.pieces {
+            let mut g = match old.remove(&p.key) {
+                Some(g) => g,
+                None => {
+                    let holder = cx.gfx.compositor.CreateContainerVisual()?;
+                    self.low.Children()?.InsertAtTop(&holder)?;
+                    Ground { holder, line: Line::new(), well: None }
+                }
+            };
+            let r = px(p.r, cx.scale);
+            g.holder.SetSize(Vector2 { X: r.w, Y: r.h })?;
+            glide(&g.holder, r.x, r.y, None)?;
+            g.line.set(cx, &g.holder, p, false, false)?;
+            pour_into(cx, &g.holder, &mut g.well, p)?;
+            self.grounds.insert(p.key.clone(), g);
+        }
+        old.values().try_for_each(|g| self.low.Children()?.Remove(&g.holder))
+    }
+
     /// Pills run out of the field the first time, and only the chosen one changes from then on.
     fn drops(&mut self, cx: &Cx) -> Result<()> {
         let (k, pal) = (cx.scale, &cx.st.pal);
@@ -791,8 +915,12 @@ impl Page {
                     }
                     if fresh {
                         // It stands on the edge of the screen; the mark turns around its middle.
-                        let ground = if s.draw == Drawn::Mark || matches!(s.draw, Drawn::Art(..)) { r.h / 2.0 } else { self.ground(cx, r.h) };
+                        let ground = if matches!(s.draw, Drawn::Mark | Drawn::Arrow(_) | Drawn::Art(..)) { r.h / 2.0 } else { self.ground(cx, r.h) };
                         l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
+                    }
+                    if let Drawn::Arrow(up) = s.draw {
+                        let to = if up { 180.0 } else { 0.0 };
+                        go(&l.visual, h!("RotationAngleInDegrees"), None, to, cx.motion.panel().filter(|_| !fresh), Duration::ZERO)?;
                     }
                     if fresh && s.magnify {
                         holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
@@ -996,6 +1124,16 @@ impl Page {
                 f.at().is_some_and(|a| (a.w - r.w).abs() < 1.0 && (a.cx() - r.cx()).abs().min((a.cy() - r.cy()).abs()) < 1.0 && (a.cx() - r.cx()).hypot(a.cy() - r.cy()) < r.w.max(r.h) * 1.6)
             })
         };
+        let line = p.and_then(|p| self.spot(p)).filter(|s| s.role == crate::ui::Role::Slider).map(|s| s.r);
+        let inner = matches!(p, Some(Place::Body(_)));
+        if let Some(b) = &mut self.body {
+            b.reach(cx, line.filter(|_| inner))?;
+        }
+        for p in &self.out.pieces {
+            if let (Some(on), Some(g)) = (on_line(p, line.filter(|_| !inner)), self.grounds.get_mut(&p.key)) {
+                g.line.show(cx, on)?;
+            }
+        }
         let mut done = [false; 2];
         match glow {
             Some((Place::Chrome(_), r, q)) => {

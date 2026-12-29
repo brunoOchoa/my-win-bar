@@ -322,10 +322,29 @@ impl Palette {
     }
 }
 
+/// How much black a picture needs over it for white words to be read on it, 0–1. The brightest parts decide, not the middle.
+pub fn veil(rgba: &[u8]) -> f32 {
+    const READS: f32 = 0.4;
+    let mut light: Vec<u8> = rgba.chunks_exact(4).step_by(23).map(|p| ((p[0] as u32 * 54 + p[1] as u32 * 183 + p[2] as u32 * 19) >> 8) as u8).collect();
+    light.sort_unstable();
+    let Some(high) = light.get(light.len() * 9 / 10) else { return 0.0 };
+    (1.0 - READS / (*high as f32 / 255.0).max(0.01)).clamp(0.42, 0.6)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     const SKINS: [Skin; 4] = [Skin::Liquid, Skin::Smoke, Skin::Black, Skin::Light];
+    #[test]
+    fn a_bright_picture_is_darkened_until_white_words_are_read_on_it() {
+        let flat = |v: u8| veil(&[v, v, v, 255].repeat(4000));
+        assert_eq!(flat(20), 0.42);
+        assert!(flat(220) > flat(190));
+        for v in [120u8, 180, 255] {
+            assert!(v as f32 / 255.0 * (1.0 - flat(v)) <= 0.401, "{v}");
+        }
+        assert_eq!(veil(&[]), 0.0);
+    }
     #[test]
     fn hsl_round_trip() {
         for c in [0x336699, 0xffcc00, 0x10ff80, 0x7f7f7f, 0xd76689] {

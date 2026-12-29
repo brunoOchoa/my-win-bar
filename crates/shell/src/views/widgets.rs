@@ -346,7 +346,12 @@ fn sessions_height(st: &State) -> f32 {
 }
 const CONTEXT: f32 = 20.0;
 fn session_height(st: &State, s: &Session) -> f32 {
-    SESSION + super::steps::height(st, s) + if s.context.is_some() { CONTEXT } else { 0.0 } + s.ask.as_ref().map_or(0.0, |a| GAP + super::ask_height(st, a, INSIDE) + INSET - BELOW)
+    SESSION + super::steps::height(st, s) + if s.context.is_some() { CONTEXT } else { 0.0 } + next_height(s) + s.ask.as_ref().map_or(0.0, |a| GAP + super::ask_height(st, a, INSIDE) + INSET - BELOW)
+}
+/// How high one of the answers is that can be given in the Claude app.
+const ANSWER: f32 = 19.0;
+fn next_height(s: &Session) -> f32 {
+    s.next.as_ref().filter(|q| !q.options.is_empty()).map_or(0.0, |q| 4.0 + ANSWER * q.options.len() as f32)
 }
 /// 313k, 1.2M.
 fn tokens(n: u64) -> String {
@@ -517,9 +522,9 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
         // Everything ends before the button, so that nothing runs into it.
         // One that waits stays until it has its answer. For the others there is a way off the list, above or beside the button.
         let steps = super::steps::height(st, s);
-        let (drops, pair) = (!s.phase.waits(), BUTTON * 2.0 + GAP / 2.0);
+        let (drops, pair) = (!s.phase.waits() || s.next.is_some(), BUTTON * 2.0 + GAP / 2.0);
         // With its steps open, the buttons stay where they were.
-        let side = top - steps;
+        let side = top - steps - next_height(s);
         let above = drops && side >= pair + ABOVE * 2.0;
         let go = rect(r.right() - INSET - BUTTON, r.y + if above { (side + pair) / 2.0 - BUTTON } else { (side - BUTTON) / 2.0 }, BUTTON, BUTTON);
         let off = if above { go.offset(0.0, -BUTTON - GAP / 2.0) } else { go.offset(-BUTTON - GAP / 2.0, 0.0) };
@@ -545,6 +550,17 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
         }
         if steps > 0.0 {
             super::steps::list(ui, q.cut_top(steps), s);
+        }
+        if let Some(n) = s.next.as_ref().filter(|n| !n.options.is_empty()) {
+            let mut l = q.cut_top(next_height(s));
+            l.cut_top(4.0);
+            // Below the buttons there is room again.
+            l.w = r.right() - INSET - l.x;
+            for (label, more) in &n.options {
+                let mut l = l.cut_top(ANSWER);
+                ui.text(label, l.cut_left((ui.p.measure(label, 12.0, 600) + 8.0).min(l.w)), 12.0, 600, c.text);
+                ui.text(more, l, 11.5, 400, c.dim);
+            }
         }
         if let Some(v) = s.context {
             let mut l = q.cut_top(CONTEXT);

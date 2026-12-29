@@ -453,7 +453,7 @@ fn conversation(id: &str, told: &str) -> Option<Read> {
     seen.insert(id.into(), r.clone());
     Some(r)
 }
-fn tail(p: &std::path::Path, most: u64) -> Option<String> {
+pub fn tail(p: &std::path::Path, most: u64) -> Option<String> {
     use std::io::{Read, Seek, SeekFrom};
     let mut f = std::fs::File::open(p).ok()?;
     let from = f.metadata().ok()?.len().saturating_sub(most);
