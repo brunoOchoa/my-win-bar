@@ -41,6 +41,8 @@ pub enum Grab {
     Island(Island),
     /// A card of the stack being pulled aside, and where the pointer took it.
     Card(u32, f32),
+    /// The settings on the way to another place: where the pointer took them, and how far from the middle they were.
+    Sheet((f32, f32), (f32, f32)),
     /// A window hanging on the pointer by its picture.
     Window,
 }
@@ -194,6 +196,12 @@ impl App {
                 let (card, from) = (*card, *from);
                 self.pull_card(card, x - from);
             }
+            Grab::Sheet(from, was) => {
+                let to = (was.0 + x - from.0, was.1 + y - from.1);
+                if let Some(m) = self.screens[n].slide(to) {
+                    self.shown.moved = m;
+                }
+            }
             Grab::Window => {}
         }
     }
@@ -315,7 +323,7 @@ impl App {
             if let Some(k) = self.index(w) {
                 let _ = self.screens[k].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, None));
                 if let Slot::Bar(i) = slot {
-                    self.screens[k].lift(&self.st, i, false, self.motion);
+                    self.screens[k].swell(&self.st, i, false, self.motion);
                 }
                 if slot == Slot::Bar(Island::Apps) {
                     self.screens[k].magnify(None, self.motion);
@@ -325,7 +333,7 @@ impl App {
         if let Some((_, slot, place)) = hit {
             let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, place));
             if let (Slot::Bar(i), true) = (slot, was.is_none_or(|w| (w.0, w.1) != (win, slot))) {
-                self.screens[n].lift(&self.st, i, true, self.motion);
+                self.screens[n].swell(&self.st, i, true, self.motion);
             }
             if over_apps && !matches!(was, Some((w, Slot::Bar(Island::Apps), _)) if w == win) {
                 self.screens[n].magnify(at.map(|a| a.0), self.motion);
@@ -433,6 +441,14 @@ impl App {
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
             } else {
                 self.set_field(self.home_field());
+                if slot == Slot::Sheet && button == Button::Left && self.panel().is_some_and(crate::overlay::moves) {
+                    // Wherever there is nothing to click, it can be taken and put somewhere else.
+                    if wins::foreground() != h {
+                        self.keep_open(h);
+                    }
+                    win::capture(Some(h));
+                    self.grab = Grab::Sheet((x, y), self.shown.moved);
+                }
             }
             return;
         };
@@ -552,6 +568,8 @@ impl App {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
             }
+            // Now the mouse has to find it there.
+            Grab::Sheet(..) => self.dirty |= topic::VIEW,
             Grab::Window => self.drop_window(),
             Grab::Card(card, from) => {
                 if smooth_core::stack::thrown(x - from) {
@@ -599,6 +617,7 @@ impl App {
                 self.shown.pulled = None;
                 self.dirty |= topic::VIEW;
             }
+            Grab::Sheet(..) => self.dirty |= topic::VIEW,
             Grab::Text(..) => {}
         }
     }

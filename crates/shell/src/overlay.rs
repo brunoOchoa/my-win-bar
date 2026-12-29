@@ -71,6 +71,11 @@ pub fn in_the_middle(w: &What) -> bool {
     matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher)
 }
 
+/// A window of our own that can be put anywhere.
+pub fn moves(w: &What) -> bool {
+    matches!(w, What::Settings(_) | What::Welcome(_))
+}
+
 /// How much of the bar a screen shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -125,6 +130,8 @@ pub struct Shown {
     pub cargo: Option<Cargo>,
     /// A card of the stack that is pulled aside, and how far.
     pub pulled: Option<(u32, f32)>,
+    /// How far from the middle the settings have been put.
+    pub moved: (f32, f32),
 }
 
 /// The layers of a screen, from the top.
@@ -416,7 +423,7 @@ impl Overlay {
                     };
                     s.update(&cx, &self.style, &what, *r, dirty, spring)?;
                     if opens || held {
-                        s.glass.lift(0.0, motion.feedback())?;
+                        s.glass.swell(1.0, motion.feedback())?;
                         // Panels lie above the other islands.
                         if let Some((_, c)) = self.carriers.iter().find(|c| c.0 == *i) {
                             self.bars.Children()?.Remove(&c.visual)?;
@@ -461,6 +468,7 @@ impl Overlay {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
                 What::Switcher => views::switcher::place(cx.ctx, s),
+                w if moves(w) => layout::beside_middle(cx.ctx, s, shown.moved).0,
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
@@ -503,7 +511,7 @@ impl Overlay {
                     let from = glass(self.born).filter(|_| drips && !motion.drip(false).is_zero());
                     let dripped = from.is_some_and(|g| s.glass.drip(g, &self.bars, self.scale, motion.drip(false)).is_ok());
                     if let (true, Some(g)) = (dripped, from) {
-                        g.lift(0.0, motion.follow())?;
+                        g.swell(1.0, motion.follow())?;
                     }
                     if !dripped {
                         s.glass.dry();
@@ -522,6 +530,9 @@ impl Overlay {
                 }
                 (None, None) => {}
             }
+        }
+        if panel.is_some() || shown.held.is_some() {
+            self.make_room(0, 0.0, motion);
         }
         let pill = places.iter().find(|p| p.0 == Island::Pill).map(|p| p.1).filter(|_| self.side.shows(Island::Pill) && panel.is_none());
         self.pile(st, motion, pill, panel.is_some(), shown.pulled, dirty)?;
@@ -1052,13 +1063,38 @@ impl Overlay {
         }
         let _ = self.touch.at(x * self.scale, if st.cfg.bar.edge == Edge::Bottom { self.m.h as f32 } else { 0.0 }, time);
     }
-    /// An island rises to meet the pointer.
-    pub fn lift(&self, st: &State, i: Island, up: bool, motion: Motion) {
-        let Some(s) = self.surface(Slot::Bar(i)).filter(|s| i != Island::Apps && (!up || matches!(s.what, What::Island(_)))) else { return };
-        // The one a panel hangs on stays where the liquid was.
-        let up = up && self.born != Some(i);
-        let dy = if st.cfg.bar.edge == Edge::Bottom { -3.0 } else { 3.0 } * self.scale;
-        let _ = s.glass.lift(if up && !motion.reduced { dy.round() } else { 0.0 }, motion.follow());
+    /// An island grows under the pointer, and its neighbours make room.
+    pub fn swell(&mut self, st: &State, i: Island, on: bool, motion: Motion) {
+        // The one a panel hangs on stays where the liquid was. The apps grow one by one.
+        let on = on && !motion.reduced && self.born != Some(i) && i != Island::Apps;
+        let Some(k) = self.bar.iter().position(|b| b.0 == i && (!on || matches!(b.1.what, What::Island(_)))) else { return };
+        let (by, more) = if on { layout::swell(self.bar[k].1.rect.w) } else { (1.0, 0.0) };
+        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let s = &mut self.bar[k].1;
+        let _ = s.page.refine(&cx, &s.what, on);
+        let _ = s.glass.swell(by, motion.follow());
+        self.make_room(k, if self.born.is_none() { more } else { 0.0 }, motion);
+    }
+    fn make_room(&self, k: usize, more: f32, motion: Motion) {
+        let me = self.bar.get(k).map_or(0.0, |b| b.1.rect.x);
+        let mut order: Vec<_> = self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).collect();
+        order.sort_by(|a, b| a.rect.x.total_cmp(&b.rect.x));
+        let at = order.iter().position(|s| s.rect.x == me).unwrap_or(0);
+        for (n, s) in order.iter().enumerate() {
+            let dx = layout::room(more, n.abs_diff(at)) * if n < at { -1.0 } else { 1.0 };
+            let _ = s.glass.nudge((dx * self.scale).round(), motion.follow());
+        }
+    }
+    /// Put the open window of our own somewhere else. `moved`: how far from the middle. Gives back how far it may go.
+    pub fn slide(&mut self, moved: (f32, f32)) -> Option<(f32, f32)> {
+        let s = self.sheet.as_mut().filter(|s| moves(&s.what))?;
+        let (r, moved) = layout::beside_middle(self.ctx, (s.rect.w, s.rect.h), moved);
+        let mut shape = s.glass.target();
+        shape.rect = px(r, self.scale);
+        s.rect = r;
+        s.glass.move_to(shape, None).ok()?;
+        self.look_behind();
+        Some(moved)
     }
     /// Would something of this size show here, with the pointer there on the desktop?
     pub fn touches(&self, (w, h): (f32, f32), at: (i32, i32)) -> bool {

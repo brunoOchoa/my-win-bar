@@ -104,6 +104,12 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
 - As playlists precisam de outra permissão (`playlist-read-private`) e de entrar de novo; ainda não foram feitas.
 - Antes de filmar testes na tela, veja se quem usa o PC não está em reunião: o painel de teste aparece para todos.
 
+## Mouse na barra e janela de Ajustes
+- A parte sob o mouse **cresce no lugar**, nunca sobe (`Overlay::swell`, contas em `layout::swell` e `room`, com teste). As vizinhas abrem espaço
+  (`Glass::nudge`). Enquanto cresce, ela é pintada com o dobro de detalhe (`Page::refine`), senão o texto borra. A gota parte do tamanho visto (`Birth::swell`).
+- Os Ajustes e as boas-vindas são janelas (`overlay::moves`): arrastam-se por qualquer lugar vazio (`Grab::Sheet`), param na beira da tela e só
+  fecham quando o usuário quer. Copiar algo ou abrir uma página não as fecha; o botão passa a dizer "Copiado" (`State::copied`).
+
 ## Janelas
 - A conta dos lugares está em `core/src/tile.rs` (com testes); mover, conferir e devolver, em `platform/src/wins.rs` (`put`, `settle`, `remember`,
   `put_back`); o que o programa sabe, em `shell/src/desk.rs`; o painel, em `views/desk.rs`; arrastar no mapa, em `input.rs`.

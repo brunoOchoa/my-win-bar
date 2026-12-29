@@ -19,6 +19,11 @@ impl Blob {
     pub const fn melting(self, melt: f32) -> Blob {
         Blob { melt, ..self }
     }
+    /// As large as `by` times itself, around its middle.
+    pub fn swollen(self, by: f32) -> Blob {
+        let (w, h) = (self.w * by, self.h * by);
+        Blob { x: self.x + (self.w - w) / 2.0, y: self.y + (self.h - h) / 2.0, w, h, r: self.r * by, melt: self.melt }
+    }
     /// Distance to the edge, negative inside.
     fn distance(&self, x: f32, y: f32) -> f32 {
         let r = self.r.min(self.w / 2.0).min(self.h / 2.0);
@@ -131,8 +136,8 @@ pub struct Birth {
     pub back: bool,
     /// Pixels per unit of the interface: necks are thicker where everything is bigger.
     pub scale: f32,
-    /// How far the island has risen towards the pointer, in pixels. It lies down while the panel drips out.
-    pub lift: f32,
+    /// How much larger than usual the island is, as the pointer is on it. It goes back while the panel drips out.
+    pub swell: f32,
 }
 
 /// One moment of a [`Birth`].
@@ -159,7 +164,7 @@ impl Birth {
     /// The edges set out one after another. That stretches the drop, and the neck tears while it is long.
     pub fn at(&self, t: f32) -> Moment {
         let up = if self.back { 1.0 } else { 1.0 - smooth(0.0, 0.14, t) };
-        let (o, b) = (Blob { y: self.island.y + self.lift * up, ..self.island }, self.panel);
+        let (o, b) = (self.island.swollen(mix(1.0, self.swell, up)), self.panel);
         if t >= self.time() {
             return if self.back { Moment { island: o, panel: o.melting(0.0), content: 0.0, shadow: 0.0 } } else { Moment { island: o, panel: b.melting(0.0), content: 1.0, shadow: 1.0 } };
         }
@@ -498,7 +503,7 @@ mod tests {
     fn a_drop_stretches_and_then_tears_once() {
         for below in [false, true] {
             let panel = if below { Blob { y: 1100.0, ..PANEL } } else { PANEL };
-            let b = Birth { island: ISLAND, panel, back: false, scale: 1.0, lift: 0.0 };
+            let b = Birth { island: ISLAND, panel, back: false, scale: 1.0, swell: 1.0 };
             let pieces: Vec<usize> = (0..=62).map(|i| outline(&[ISLAND, b.at(i as f32 / 100.0).panel]).len()).collect();
             assert_eq!((pieces[0], pieces[62]), (1, 2));
             assert_eq!(pieces.windows(2).filter(|w| w[0] != w[1]).count(), 1, "{pieces:?}");
@@ -527,7 +532,7 @@ mod tests {
     }
     #[test]
     fn it_ends_where_it_should() {
-        let b = Birth { island: ISLAND, panel: PANEL, back: false, scale: 1.0, lift: 0.0 };
+        let b = Birth { island: ISLAND, panel: PANEL, back: false, scale: 1.0, swell: 1.0 };
         assert_eq!(b.at(b.time()).panel, PANEL);
         let near = b.at(b.time() - 0.001).panel;
         assert!((near.y - PANEL.y).abs() < 1.5 && (near.w - PANEL.w).abs() < 1.5, "{near:?}");
@@ -542,7 +547,7 @@ mod tests {
             let big = |b: Blob| Blob { x: b.x * scale, y: b.y * scale, w: b.w * scale, h: b.h * scale, r: b.r * scale, melt: 0.0 };
             for wide in [230.0, 480.0, 900.0] {
                 let (island, panel) = (big(ISLAND), big(Blob { w: wide, ..PANEL }));
-                let film = Birth { island, panel, back: false, scale, lift: 0.0 }.film();
+                let film = Birth { island, panel, back: false, scale, swell: 1.0 }.film();
                 for (line, real) in film.last().unwrap().pieces.iter().zip([panel, island]) {
                     for i in 0..POINTS {
                         let (a, p, b) = (line[i], line[(i + 1) % POINTS], line[(i + 2) % POINTS]);
@@ -557,7 +562,7 @@ mod tests {
     }
     #[test]
     fn grown_pictures_are_bigger_all_around() {
-        let film = Birth { island: ISLAND, panel: PANEL, back: false, scale: 1.0, lift: 0.0 }.film();
+        let film = Birth { island: ISLAND, panel: PANEL, back: false, scale: 1.0, swell: 1.0 }.film();
         for (line, real) in film.last().unwrap().grown(0.5).iter().zip([PANEL, ISLAND]) {
             assert!(line.iter().all(|p| (real.distance(p.0, p.1) - 0.5).abs() < 0.2));
         }
@@ -579,8 +584,8 @@ mod tests {
     }
     #[test]
     fn next_to_the_island_nothing_jumps() {
-        for (back, lift) in [(false, 0.0), (false, -4.0), (true, 0.0)] {
-            let b = Birth { island: ISLAND, panel: PANEL, back, scale: 1.0, lift };
+        for (back, swell) in [(false, 1.0), (false, 1.05), (true, 1.0)] {
+            let b = Birth { island: ISLAND, panel: PANEL, back, scale: 1.0, swell };
             // The picture at rest and the one next to it.
             let (t, near) = if back { (b.time(), b.time() - 1.0 / 60.0) } else { (0.0, 1.0 / 60.0) };
             let size = |t: f32| {
@@ -589,9 +594,9 @@ mod tests {
             };
             let (a, z) = (size(t), size(near));
             assert!((a.3 - z.3).abs() < 3.0 && (a.0 - z.0).abs() < 12.0, "{a:?} {z:?}");
-            assert_eq!(b.at(0.0).island.y, ISLAND.y + lift);
+            assert_eq!(b.at(0.0).island.y, ISLAND.swollen(swell).y);
         }
-        let b = Birth { island: ISLAND, panel: PANEL, back: false, scale: 1.0, lift: -4.0 };
+        let b = Birth { island: ISLAND, panel: PANEL, back: false, scale: 1.0, swell: 1.05 };
         assert_eq!(b.at(0.2).island, ISLAND);
     }
     #[test]
@@ -619,7 +624,7 @@ mod tests {
     #[test]
     fn the_shadow_comes_and_goes_without_a_jump() {
         for back in [false, true] {
-            let b = Birth { island: ISLAND, panel: PANEL, back, scale: 1.0, lift: 0.0 };
+            let b = Birth { island: ISLAND, panel: PANEL, back, scale: 1.0, swell: 1.0 };
             let v: Vec<f32> = (0..=100).map(|i| b.at(b.time() * i as f32 / 100.0).shadow).collect();
             assert_eq!((v[0], v[100]), if back { (1.0, 0.0) } else { (0.0, 1.0) });
             assert!(v.windows(2).all(|w| (w[0] - w[1]).abs() < 0.06 && (w[0] >= w[1]) >= back), "{v:?}");
@@ -629,7 +634,7 @@ mod tests {
     fn a_film_can_be_blended() {
         for (back, scale) in [(false, 1.0), (true, 1.0), (false, 2.0), (true, 2.0)] {
             let big = |b: Blob| Blob { x: b.x * scale, y: b.y * scale, w: b.w * scale, h: b.h * scale, r: b.r * scale, melt: 0.0 };
-            let b = Birth { island: big(ISLAND), panel: big(PANEL), back, scale, lift: 0.0 };
+            let b = Birth { island: big(ISLAND), panel: big(PANEL), back, scale, swell: 1.0 };
             let film = b.film();
             assert_eq!((film[0].at, film[film.len() - 1].at), (0.0, 1.0));
             assert!(film.windows(2).all(|w| w[0].at < w[1].at));

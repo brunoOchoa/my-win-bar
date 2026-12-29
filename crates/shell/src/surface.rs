@@ -462,6 +462,8 @@ pub struct Page {
     root: ContainerVisual,
     above: ContainerVisual,
     chrome: Layer,
+    /// Painted with twice the detail, so that it stays sharp while it is larger.
+    fine: bool,
     size: Rect,
     body: Option<Body>,
     hover: Option<Frame>,
@@ -494,6 +496,7 @@ impl Page {
             root,
             above,
             chrome,
+            fine: false,
             size: Rect::default(),
             body: None,
             hover: None,
@@ -546,11 +549,7 @@ impl Page {
             }
         }
         let mut out = Out::default();
-        self.chrome.paint(at.w, at.h, k, |p| {
-            let mut ui = Ui::new(p, cx.st, cx.ctx);
-            views::draw(&mut ui, w);
-            out = ui.out;
-        })?;
+        self.draw(cx, w, (at.w, at.h), &mut out)?;
         self.out = out;
         self.parts(cx)?;
         self.sprites(cx)?;
@@ -598,6 +597,27 @@ impl Page {
             self.focus(cx, w, None)?;
         }
         Ok(())
+    }
+
+    fn draw(&self, cx: &Cx, what: &What, (w, h): (f32, f32), out: &mut Out) -> Result<()> {
+        let k = cx.scale;
+        self.chrome.paint(w, h, if self.fine { k * 2.0 } else { k }, |p| {
+            let mut ui = Ui::new(p, cx.st, cx.ctx);
+            views::draw(&mut ui, what);
+            *out = ui.out;
+        })?;
+        if self.fine {
+            self.chrome.stretch()?;
+            self.chrome.visual.SetSize(Vector2 { X: w * k, Y: h * k })?;
+        }
+        Ok(())
+    }
+    /// More detail for as long as it is larger than usual.
+    pub fn refine(&mut self, cx: &Cx, w: &What, on: bool) -> Result<()> {
+        if std::mem::replace(&mut self.fine, on) == on {
+            return Ok(());
+        }
+        self.draw(cx, w, (self.size.w / cx.scale, self.size.h / cx.scale), &mut Out::default())
     }
 
     fn parts(&mut self, cx: &Cx) -> Result<()> {

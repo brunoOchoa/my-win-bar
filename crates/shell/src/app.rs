@@ -1962,6 +1962,8 @@ impl App {
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
         self.st.told = None;
+        self.st.copied = None;
+        self.shown.moved = (0.0, 0.0);
         if p.what == What::Switcher {
             self.clear_switch();
         }

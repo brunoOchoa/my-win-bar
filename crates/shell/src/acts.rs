@@ -396,7 +396,10 @@ impl App {
             }
             Act::Url(u) => {
                 self.expect();
-                self.close(false);
+                // Whoever fills in something from a page needs both next to each other.
+                if !self.panel().is_some_and(crate::overlay::moves) {
+                    self.close(false);
+                }
                 let shot = u.starts_with("ms-screenclip:");
                 util::thread("open", move || {
                     if shot {
@@ -427,8 +430,14 @@ impl App {
             }
             Act::Copy(t) => {
                 if self.copy(&t) {
-                    self.close(true);
-                    self.say(tr("Copied"), &t);
+                    if self.panel().is_some_and(crate::overlay::moves) {
+                        crate::uia::announce(self, tr("Copied"));
+                        self.st.copied = Some(t);
+                        self.dirty |= topic::VIEW;
+                    } else {
+                        self.close(true);
+                        self.say(tr("Copied"), &t);
+                    }
                 }
             }
             Act::Town(t) => {

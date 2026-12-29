@@ -245,7 +245,8 @@ pub struct Glass {
     covered: Cell<(f32, f32)>,
     visible: Cell<bool>,
     pressed: Cell<bool>,
-    lifted: Cell<f32>,
+    swollen: Cell<f32>,
+    nudged: Cell<f32>,
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
@@ -320,7 +321,8 @@ impl Glass {
             covered: Cell::new((0.0, 0.0)),
             visible: Cell::new(false),
             pressed: Cell::new(false),
-            lifted: Cell::new(0.0),
+            swollen: Cell::new(1.0),
+            nudged: Cell::new(0.0),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
         })
@@ -521,6 +523,7 @@ impl Glass {
         self.fade_until.set(None);
         self.root.SetIsVisible(true)?;
         fade(&self.root, None, 1.0, Duration::ZERO, Duration::ZERO)?;
+        self.swollen.set(1.0);
         scale(&self.root, None, 1.0, None, Duration::ZERO)
     }
     pub fn hide(&self) -> Result<()> {
@@ -535,16 +538,26 @@ impl Glass {
         if self.pressed.replace(down) == down {
             return Ok(());
         }
-        let r = self.target().rect;
-        self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: r.cy(), Z: 0.0 })?;
-        scale(&self.root, None, if down { 0.955 } else { 1.0 }, on, Duration::ZERO)
+        self.stretch(on)
     }
-    /// Rise towards the pointer by `dy` pixels; 0 to lie down again.
-    pub fn lift(&self, dy: f32, on: Option<Spring>) -> Result<()> {
-        if self.lifted.replace(dy) == dy {
+    /// Grow around its middle; 1 to go back.
+    pub fn swell(&self, by: f32, on: Option<Spring>) -> Result<()> {
+        if self.swollen.replace(by) == by {
             return Ok(());
         }
-        go(&self.root, h!("Offset.Y"), None, dy, on, Duration::ZERO)
+        self.stretch(on)
+    }
+    fn stretch(&self, on: Option<Spring>) -> Result<()> {
+        let r = self.target().rect;
+        self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: r.cy(), Z: 0.0 })?;
+        scale(&self.root, None, self.swollen.get() * if self.pressed.get() { 0.955 } else { 1.0 }, on, Duration::ZERO)
+    }
+    /// Make room for a neighbour, by so many pixels.
+    pub fn nudge(&self, dx: f32, on: Option<Spring>) -> Result<()> {
+        if self.nudged.replace(dx) == dx {
+            return Ok(());
+        }
+        go(&self.root, h!("Offset.X"), None, dx, on, Duration::ZERO)
     }
     /// The point that stays while the glass grows, for expressions about it.
     pub(crate) fn rest(&self, v: &Visual) -> Result<()> {
@@ -577,7 +590,7 @@ impl Glass {
     /// Drip out of another glass. `under` is the layer in which the liquid flows, below what is in that glass.
     pub fn drip(&self, from: &Glass, under: &ContainerVisual, scale: f32, time: Duration) -> Result<()> {
         self.show()?;
-        let goo = Goo::new(&self.gfx, [&self.chrome, &from.chrome], (from.target(), from.lifted.get()), self.target(), false, scale, time)?;
+        let goo = Goo::new(&self.gfx, [&self.chrome, &from.chrome], (from.target(), from.swollen.get()), self.target(), false, scale, time)?;
         under.Children()?.InsertAtBottom(&goo.visual)?;
         let clip = goo.clip()?;
         self.goo.replace(Some(goo));
@@ -590,7 +603,7 @@ impl Glass {
     /// Be drawn back into it, from wherever the liquid is.
     pub fn drain(&self, into: &Glass, under: &ContainerVisual, scale: f32, time: Duration) -> Result<()> {
         let now = self.goo.borrow().as_ref().map_or_else(|| self.target(), |g| g.shape(Instant::now()));
-        let goo = Goo::new(&self.gfx, [&self.chrome, &into.chrome], (into.target(), into.lifted.get()), now, true, scale, time)?;
+        let goo = Goo::new(&self.gfx, [&self.chrome, &into.chrome], (into.target(), into.swollen.get()), now, true, scale, time)?;
         under.Children()?.InsertAtBottom(&goo.visual)?;
         let clip = goo.clip()?;
         self.goo.replace(Some(goo));

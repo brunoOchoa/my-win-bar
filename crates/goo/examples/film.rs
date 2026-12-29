@@ -4,7 +4,7 @@ use std::time::Instant;
 
 fn main() {
     let island = Blob::new(230.0, 560.0, 90.0, 42.0, 21.0);
-    let birth = Birth { island, panel: Blob::new(60.0, 120.0, 430.0, 420.0, 38.0), back: false, scale: 1.0, lift: 0.0 };
+    let birth = Birth { island, panel: Blob::new(60.0, 120.0, 430.0, 420.0, 38.0), back: false, scale: 1.0, swell: 1.0 };
     let times = [0.0, 0.05, 0.1, 0.16, 0.24, 0.32, 0.4, 0.62];
     println!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 2200 1300'><rect width='2200' height='1300' fill='#1b1310'/>");
     for (n, t) in times.iter().enumerate() {

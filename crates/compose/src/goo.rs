@@ -122,9 +122,9 @@ pub(crate) struct Goo {
 }
 
 impl Goo {
-    pub fn new(gfx: &Rc<Gfx>, chromes: [&Rc<Chrome>; 2], (island, lift): (Shape, f32), panel: Shape, back: bool, scale: f32, time: Duration) -> Result<Goo> {
+    pub fn new(gfx: &Rc<Gfx>, chromes: [&Rc<Chrome>; 2], (island, swell): (Shape, f32), panel: Shape, back: bool, scale: f32, time: Duration) -> Result<Goo> {
         let c = &gfx.compositor;
-        let birth = Birth { island: blob(inner(island)), panel: blob(inner(panel)), back, scale, lift };
+        let birth = Birth { island: blob(inner(island)), panel: blob(inner(panel)), back, scale, swell };
         let film = birth.film();
         let first = film.first().ok_or(E_NOTIMPL)?;
         // The line runs along the inside of the edge, and what is under it has to be there as well.

@@ -150,6 +150,8 @@ impl List<'_, '_, '_> {
         self.ui.button(r.inset(0.0, 0.0), None, label, Kind::Normal, Act::Open(What::Menu(menu))).detail = title.into();
     }
     fn button(&mut self, title: &str, sub: &str, label: &str, act: Act) {
+        let done = matches!(&act, Act::Copy(t) if self.ui.st.copied.as_ref() == Some(t));
+        let label = if done { tr("Copied") } else { label };
         let w = self.ui.p.measure(label, 13.0, 600) + 32.0;
         if let Some(q) = self.row(title, sub, w) {
             self.ui.button(rect(q.right() - w, q.cy() - BUTTON / 2.0, w, BUTTON), None, label, Kind::Normal, act).detail =

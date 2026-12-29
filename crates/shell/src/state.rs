@@ -521,6 +521,8 @@ pub struct State {
     pub flash: Option<crate::views::steps::Flash>,
     /// The session whose steps are listed.
     pub unfolded: Option<String>,
+    /// What was copied last in the settings: its button says so.
+    pub copied: Option<String>,
     /// The news that opened the panel by itself. Then the panel shows nothing else.
     pub told: Option<smooth_core::claude::News>,
     /// What has been chosen of the questions of a session.
@@ -640,6 +642,7 @@ impl State {
             trails: HashMap::new(),
             flash: None,
             unfolded: None,
+            copied: None,
             told: None,
             picks: None,
             freed: None,

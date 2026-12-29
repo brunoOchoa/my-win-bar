@@ -107,6 +107,30 @@ pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
 }
 
+/// The same, but moved by hand. It never leaves the screen, so the second part is how far it really went.
+pub fn beside_middle(ctx: Ctx, s: (f32, f32), moved: (f32, f32)) -> (Rect, (f32, f32)) {
+    let m = middle(ctx, s);
+    let within = |x: f32, size: f32, whole: f32| x.min(whole - size - MARGIN).max(MARGIN);
+    let r = rect(within(m.x + moved.0, s.0, ctx.w), within(m.y + moved.1, s.1, ctx.h), s.0, s.1);
+    (r, (r.x - m.x, r.y - m.y))
+}
+
+/// How much an island of that width grows under the pointer, and by how much on each side. Long ones grow less in
+/// proportion, or they would push everything away.
+pub fn swell(w: f32) -> (f32, f32) {
+    let more = (w * 0.035).min(8.0);
+    (1.0 + 2.0 * more / w.max(1.0), more)
+}
+/// How far the island `n` places away makes room for one that grows by `more`. Every gap gives in a little.
+pub fn room(more: f32, n: usize) -> f32 {
+    const GIVES: f32 = 3.0;
+    if n == 0 {
+        0.0
+    } else {
+        (more - GIVES * n as f32).max(0.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,6 +138,24 @@ mod tests {
     fn screen(w: f32, h: f32) -> (Ctx, State) {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         (Ctx { apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))
+    }
+    #[test]
+    fn what_is_moved_by_hand_stays_on_the_screen() {
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1000.0, h: 800.0 };
+        let (r, m) = beside_middle(ctx, (400.0, 300.0), (50.0, -20.0));
+        assert_eq!((r, m), (middle(ctx, (400.0, 300.0)).offset(50.0, -20.0), (50.0, -20.0)));
+        let (r, m) = beside_middle(ctx, (400.0, 300.0), (5000.0, 5000.0));
+        assert_eq!((r.right(), r.bottom()), (1000.0 - MARGIN, 800.0 - MARGIN));
+        assert_eq!(beside_middle(ctx, (400.0, 300.0), m), (r, m), "from there it goes on without a jump");
+    }
+    #[test]
+    fn a_growing_island_never_touches_its_neighbour() {
+        for w in [30.0, 60.0, 120.0, 240.0, 500.0, 900.0] {
+            let (by, more) = swell(w);
+            assert!(by > 1.0 && by <= 1.071 && (w * by - w - 2.0 * more).abs() < 0.01);
+            assert!((0..6).all(|n| GAP - room(more, n).max(if n == 0 { more } else { 0.0 }) + room(more, n + 1) >= GAP / 2.0), "{w}");
+        }
+        assert_eq!(room(8.0, 3), 0.0, "far away nothing moves");
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
