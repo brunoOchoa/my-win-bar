@@ -5,7 +5,7 @@ e os painéis saem delas como gotas de vidro.
 
 ![A barra, em duas linhas para caber aqui](docs/images/barra.webp)
 
-> **Em desenvolvimento.** Baseado no [Smooth](#origem-e-licença).
+> **Versão 1.0.0.** Veja as [novidades e o histórico](CHANGELOG.md). Baseado no [Smooth](#origem-e-licença).
 
 [O que ela faz](#o-que-ela-faz) · [Instalar](#instalar) · [Usar](#usar) · [Configurar](#configurar) · [Desenvolver](#desenvolver)
 
@@ -68,6 +68,7 @@ A barra mostra o que o [Claude Code](https://claude.com/claude-code) está fazen
 ### Na própria barra
 
 - **Memória, processador, disco e rede**, sempre à vista. O cartão da memória tem um botão para liberá-la.
+- **WhatsApp e Teams:** veja quem espera resposta e responda dali mesmo. O do Teams vem desligado; ligue em Ajustes → Mensagens.
 - **Códigos de acesso** que chegam nas notificações, prontos para copiar.
 - **Contribuições no GitHub** dos últimos dias.
 - Segure e arraste uma parte para mudá-la de lugar. Escolha quais aparecem e em quais monitores.
@@ -80,7 +81,17 @@ A barra mostra o que o [Claude Code](https://claude.com/claude-code) está fazen
 
 ## Instalar
 
-Precisa do Windows 11 de 64 bits. Escolha um dos dois jeitos.
+Precisa do Windows 11 de 64 bits. Escolha um dos três jeitos.
+
+### Pronto para usar
+
+1. Baixe o `myBar.exe` da [versão mais nova](https://github.com/brunoOchoa/my-win-bar/releases/latest).
+2. Dê dois cliques nele. A barra abre no lugar da do Windows. O programa não tem assinatura paga, então o Windows pode avisar que não o
+   conhece.
+3. Para fechar, abra **Ajustes → Sobre → Sair**. A barra do Windows volta na hora.
+
+Para atualizar, saia da barra e troque o arquivo pelo novo. As suas configurações ficam em `%LOCALAPPDATA%\myBar`.
+Os outros dois jeitos compilam o programa no seu PC.
 
 ### Com o Claude Code
 
@@ -123,6 +134,8 @@ Se algo falhar, corrija e explique de forma simples. Para voltar ao normal, use 
 | `fechar.cmd` | Fecha e traz a barra do Windows de volta. |
 
 A barra do Windows também volta sozinha se o programa cair. Se um dia ela não voltar, abra `fechar.cmd`.
+
+Estes arquivos são para quem baixou o projeto e o compila.
 
 **Atualizar:** rode `git pull` na pasta e abra `usar.cmd` de novo.
 
@@ -173,7 +186,7 @@ Precisa do Spotify Premium, e cada pessoa usa o próprio cadastro, que é gratui
 
 A barra só pode olhar o que toca. A permissão fica criptografada no seu PC, e **Desconectar** a apaga.
 
-As configurações ficam em `target\dados`, dentro da pasta do projeto. **`cargo clean` apaga essa pasta**, com o programa junto.
+Para quem compila, as configurações ficam em `target\dados`, dentro da pasta do projeto. **`cargo clean` apaga essa pasta**, com o programa junto.
 
 ## Desenvolver
 

@@ -198,6 +198,13 @@ O programa se chama **myBar** (`myBar.exe`; caixas `mybar-*`). "Smooth" só fica
 ## Capa do que toca
 - O Stremio não entrega a capa. Pelo nome, `jobs::poster` a busca em `v3-cinemeta.strem.io` (só para o Stremio; desliga em `feeds.posters`).
 
+## Versões
+- O número está em `Cargo.toml` (`workspace.package`). Há gente usando: cada leva enviada ganha uma versão. Só correções: 1.0.1; algo novo: 1.1.0;
+  algo que muda o jeito de usar ou quebra as configurações: 2.0.0.
+- Passos: mudar o número (e o `Cargo.lock`), escrever no alto do `CHANGELOG.md` um `## 1.1.0` em português e para quem usa, acertar a versão no
+  README, enviar à `main`, esperar o `ci` passar e então `git tag v1.1.0` e `git push origin v1.1.0`. O `release.yml` testa, compila e publica o
+  `myBar.exe`; ele para se a etiqueta, o número e o `CHANGELOG.md` não combinarem. Uma versão publicada não se muda: faça outra.
+
 ## Regras
 - A barra do Windows sempre tem de voltar. Durante o trabalho, use `--try` (é o que `testar.cmd` faz).
   `usar.cmd` abre no modo completo, sem `--try`: esconde a do Windows, reserva o espaço e assume as teclas.

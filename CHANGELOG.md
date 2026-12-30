@@ -1,7 +1,68 @@
-# Changes
+# Novidades do myBar
 
-What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
-those who use Smooth: what they will notice, in plain words.
+O que está embaixo de cada versão aqui vira o texto dela no GitHub. Por isso, é escrito para quem usa a barra: o que muda para a
+pessoa, em palavras simples. As versões mais novas ficam em cima.
+
+## 1.0.0
+
+30 de dezembro de 2026. A primeira versão do myBar: uma barra para o Windows 11 no lugar da barra de tarefas, em partes separadas e arredondadas. É feita a partir do [Smooth 0.6.0](https://github.com/fursonek/smooth), de fursonek e colaboradores.
+
+### A barra
+
+- Os painéis saem da barra como gotas e voltam para ela.
+- Segure e arraste uma parte para mudá-la de lugar. A parte sob o mouse cresce e as vizinhas abrem espaço.
+- Quatro temas: Líquido, Fumê, Preto e Claro. No Líquido, o vidro deforma de leve o que está atrás.
+- Escolha em quais monitores a barra aparece e quais partes ela mostra.
+
+### Janelas
+
+- Alt+Tab é um carrossel com as janelas ao vivo. Digite para filtrar.
+- Arrume as janelas pelo mapa da barra: escolha um desenho, troque duas de lugar, leve uma a outro monitor ou desfaça.
+- Ao minimizar, a janela vai para o ícone dela na barra. Escolha a animação: Gota, Onda, Respingo, Pulo ou nenhuma.
+- Clicar em um aplicativo com várias janelas mostra as miniaturas para escolher.
+
+### Mensagens
+
+- WhatsApp: veja quem espera resposta e responda pela barra, também com respostas prontas.
+- Teams: leia e responda às mensagens pela barra. Vem desligado; ligue em Ajustes → Mensagens, onde estão também os limites.
+- Botão direito no ícone do Teams muda o seu status.
+- Os avisos ficam em uma pilha, que se abre com um clique. Arraste para o lado para dispensar.
+
+### Música e som
+
+- Um painel para o que toca, com capa, controles e os outros players abertos.
+- A fila do Spotify; clique em uma música para pular até ela. Precisa do Spotify Premium.
+- Troque a saída de som e ajuste o volume de cada aplicativo.
+
+### Claude Code
+
+- Os passos do Claude aparecem na barra, com os limites de uso e as sessões abertas.
+- Permita, negue ou responda a uma pergunta dele sem trocar de janela.
+
+### No PC
+
+- O painel da memória tem um botão para liberá-la.
+- A barra do Windows volta sozinha se o programa cair.
+
+### Bom saber
+
+- As mensagens do Teams e o status dependem de partes do Teams sem documentação: uma atualização dele pode fazê-los parar.
+- Esconder o aviso do próprio Teams ainda não foi testado com uma chamada real. Se uma chamada não aparecer, desligue essa opção.
+- O tema Líquido ainda não foi medido em notebooks fracos. Se pesar, use outro tema.
+- A barra ainda não se atualiza sozinha. As versões novas ficam em [Releases](https://github.com/brunoOchoa/my-win-bar/releases).
+
+## Como chegamos à 1.0.0
+
+- **30 de dezembro de 2026:** WhatsApp e Teams na barra, janelas que vão para o seu ícone, vidro que deforma e miniaturas ao clicar.
+- **29 de dezembro:** painel de música com a fila do Spotify, painel de som, ajustes rápidos em líquido, partes que crescem com o mouse
+  e o nome myBar.
+- **28 de dezembro:** modo completo no lugar da barra do Windows, Alt+Tab em carrossel, tema Líquido, arrumar janelas, status do Teams,
+  liberar memória e Claude Code na barra.
+- **27 de dezembro:** o projeto começa a partir do Smooth 0.6.0, com a gota, o tema Fumê, os filtros da busca e a escolha de monitores.
+
+## Antes do myBar
+
+Daqui para baixo está o histórico do Smooth, como os autores dele o escreveram.
 
 ## 0.6.0
 
