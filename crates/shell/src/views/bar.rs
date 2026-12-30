@@ -76,7 +76,12 @@ pub fn draw(ui: &mut Ui, i: Island) {
             ui.p.fill(a, a.h / 2.0, c.warn);
         }
         let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
-        s.alt = Act::Open(What::Menu(if i == Island::Windows { Menu::Windows } else { Menu::Bar }));
+        s.alt = Act::Open(What::Menu(match i {
+            Island::Windows => Menu::Windows,
+            // It stands for the icon, so it has the menu of the icon.
+            Island::Chats | Island::Teams => Menu::App(chat_app(i).unwrap_or_default().into()),
+            _ => Menu::Bar,
+        }));
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
@@ -115,6 +120,7 @@ fn detail(st: &State, i: Island) -> String {
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Chats | Island::Teams => super::chat::waiting(st, i).map_or(String::new(), |(n, all)| format!("{all}, {}: {}", n.title, n.body)),
         _ => String::new(),
     }
 }
@@ -150,6 +156,11 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
+        // With nobody to list, it does what the icon does.
+        Island::Chats | Island::Teams => {
+            let (app, name) = (chat_app(i)?, super::settings::island_name(i));
+            Some((name.into(), if st.talks_of(app).next().is_none() { Act::App(app.into()) } else { Act::Toggle(What::Widget(i)) }))
+        }
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
@@ -467,6 +478,34 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(7.0);
                 f.text(tr("AI limits"), 12.5, 400, dim);
             }
+        }
+        Island::Chats | Island::Teams => {
+            f.x = (f.h - 24.0) / 2.0;
+            f.add(24.0, |ui, r| {
+                let (r, app) = (r.center(24.0, 24.0), chat_app(i).unwrap_or_default());
+                match (ui.st.icon(app), st.teams.filter(|_| i == Island::Teams)) {
+                    (Some(b), Some(s)) => crate::ui::draw_sprite(ui.p, &c, &Drawn::Signed(b, s), r),
+                    _ => ui.picture(&IconRef::App(app.into()), r),
+                }
+            });
+            f.gap(8.0);
+            let (top, below, all) = super::chat::on_bar(st, i);
+            let w = f.sh.measure(&top, 13.0, 600, None).0.max(f.sh.measure(&below, 11.5, 400, None).0).ceil() + 1.0;
+            f.add(w.min(150.0), |ui, r| {
+                if below.is_empty() {
+                    return ui.text(&top, r, 13.0, 600, c.text);
+                }
+                ui.text(&top, rect(r.x, 3.0, r.w, 18.0), 13.0, 600, c.text);
+                ui.text(&below, rect(r.x, 20.0, r.w, 16.0), 11.5, 400, c.dim);
+            });
+            if all > 0 {
+                f.gap(9.0);
+                f.add(super::chat::badge(f.sh, all), |ui, r| super::chat::count(ui, r, all));
+                f.gap(12.0);
+            } else {
+                f.gap(15.0);
+            }
+            return;
         }
         Island::Github => {
             let today = st.github.iter().find(|d| d.0 == day).map_or(0, |d| d.2);

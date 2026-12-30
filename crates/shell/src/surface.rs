@@ -223,6 +223,18 @@ fn pour_into(cx: &Cx, host: &ContainerVisual, well: &mut Option<Well>, p: &Piece
     w.fill(f.on, (r.w, r.h), from, if f.on { cx.motion.panel() } else { cx.motion.feedback() })
 }
 
+/// Marks the chosen one of a list: a line around it, or, on clear glass, the accent under it.
+fn chosen(cx: &Cx, area: (f32, f32), kids: &VisualCollection) -> Result<Frame> {
+    let pal = &cx.st.pal;
+    if pal.blur > 0.0 {
+        let f = Frame::new(cx.gfx, area, 0.0, pal.chosen())?;
+        kids.InsertAtBottom(&f.visual)?;
+        return Ok(f);
+    }
+    let f = Frame::new(cx.gfx, area, (2.0 * cx.scale).round(), pal.accent)?;
+    kids.InsertAtTop(&f.visual)?;
+    Ok(f)
+}
 impl Body {
     fn new(cx: &Cx, host: &ContainerVisual, area: Rect, total: f32) -> Result<Body> {
         let c = &cx.gfx.compositor;
@@ -470,8 +482,7 @@ impl Body {
         match self.out.ring {
             Some((r, q)) => {
                 if self.ring.is_none() {
-                    let f = Frame::new(cx.gfx, (self.area.w * k, self.total * k), (2.0 * k).round(), cx.st.pal.accent)?;
-                    kids.InsertAtTop(&f.visual)?;
+                    let f = chosen(cx, (self.area.w * k, self.total * k), &kids)?;
                     self.ring = Some(f);
                 }
                 self.ring.as_ref().unwrap().go(px(r, k), q * k, cx.motion.follow(), Duration::ZERO)?;
@@ -680,6 +691,8 @@ impl Page {
             for v in [&self.root, &self.above] {
                 if views::hangs(w) {
                     glass.hang(v, p.w, p.h)?;
+                } else if *w == What::Island(mybar_core::config::Island::Apps) {
+                    glass.lead(v, p.w, p.h)?;
                 } else {
                     glass.pin(v, p.w, p.h)?;
                 }
@@ -771,8 +784,7 @@ impl Page {
         match self.out.ring {
             Some((r, q)) => {
                 if self.ring.is_none() {
-                    let f = Frame::new(cx.gfx, area, (2.0 * k).round(), pal.accent)?;
-                    kids.InsertAtTop(&f.visual)?;
+                    let f = chosen(cx, area, &kids)?;
                     self.ring = Some(f);
                 }
                 self.ring.as_ref().unwrap().go(px(r, k), q * k, cx.motion.follow(), Duration::ZERO)?;
@@ -1353,9 +1365,8 @@ impl Surface {
             let mut next = Page::new(cx, &self.glass)?;
             // The selection frame crosses over from the old page.
             if let Some(at) = ring {
-                let f = Frame::new(cx.gfx, (px(r, cx.scale).w, px(r, cx.scale).h), (2.0 * cx.scale).round(), cx.st.pal.accent)?;
+                let f = chosen(cx, (px(r, cx.scale).w, px(r, cx.scale).h), &next.root.Children()?)?;
                 f.go(at, 12.0 * cx.scale, None, Duration::ZERO)?;
-                next.root.Children()?.InsertAtTop(&f.visual)?;
                 next.size = px(r, cx.scale);
                 self.glass.pin(&next.root, next.size.w, next.size.h)?;
                 self.glass.pin(&next.above, next.size.w, next.size.h)?;

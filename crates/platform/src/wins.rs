@@ -198,6 +198,10 @@ pub fn pid(h: HWND) -> u32 {
     unsafe { GetWindowThreadProcessId(h, Some(&mut p)) };
     p
 }
+/// Out of sight, on another desktop. A closed app from the Store leaves its frame behind in the same state.
+pub fn elsewhere(h: isize) -> bool {
+    exists(h) && cloaked(hwnd(h)) && class(hwnd(h)) != "ApplicationFrameWindow"
+}
 pub fn exists(h: isize) -> bool {
     unsafe { IsWindow(Some(hwnd(h))).as_bool() }
 }
@@ -329,6 +333,11 @@ pub fn below(h: isize, part: Rect) -> Vec<(isize, Rect, f32)> {
     }
     all.reverse();
     all
+}
+/// Whether nothing can be seen through it. Only those we are sure of.
+pub fn solid(h: isize) -> bool {
+    let style = unsafe { GetWindowLongW(hwnd(h), GWL_EXSTYLE) } as u32;
+    style & (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP).0 == 0
 }
 /// Move it there. `false` when Windows does not allow it, because the program
 /// runs as administrator. A program that hangs moves when it is back.

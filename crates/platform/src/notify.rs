@@ -2,7 +2,7 @@
 use crate::sqlite::Db;
 use crate::Post;
 use mybar_core::looks::Looks;
-use mybar_core::toast::{face, lines, link, Face};
+use mybar_core::toast::{face, lines, link, reply, Face, Reply};
 use std::collections::HashSet;
 use std::ffi::CStr;
 use std::fs::File;
@@ -10,6 +10,8 @@ use std::path::PathBuf;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::time::{Duration, SystemTime};
 use windows::core::*;
+use windows::Win32::System::Com::{CoAllowSetForegroundWindow, CoCreateInstance, CLSCTX_LOCAL_SERVER};
+use windows::Win32::UI::Notifications::{INotificationActivationCallback, NOTIFICATION_USER_INPUT_DATA};
 use windows::UI::Notifications::Management::*;
 use windows::UI::Notifications::*;
 
@@ -25,6 +27,8 @@ pub struct Note {
     pub face: Option<Face>,
     /// Where a click leads, when the notification says so itself.
     pub link: Option<String>,
+    /// How to answer it from here, where we know how to reach whoever sent it.
+    pub reply: Option<Reply>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -71,6 +75,7 @@ fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
         let title = if lines.is_empty() { String::new() } else { lines.remove(0) };
         out.push(Note {
             id: *id,
+            reply: activator(&sender).and_then(|_| reply(&xml)),
             app: known.iter().find(|n| n.aumid == sender).map_or_else(|| crate::apps::sender_name(&sender), |n| n.app.clone()),
             aumid: sender,
             title,
@@ -105,7 +110,49 @@ fn ask(n: &UserNotification) -> Result<Note> {
         at: n.CreationTime()?.UniversalTime / 10_000_000 - 11_644_473_600,
         face: None,
         link: None,
+        reply: None,
     })
+}
+
+impl Note {
+    /// The conversation it belongs to, among those of the same program. Only Teams tells more than a name.
+    pub fn talk(&self) -> &str {
+        match &self.reply {
+            Some(r) if self.aumid == crate::apps::TEAMS => &r.args,
+            _ => &self.title,
+        }
+    }
+}
+
+/// WhatsApp from the Store; there is no other for Windows.
+pub const WHATSAPP: &str = "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App";
+
+/// Whom Windows calls when somebody uses a notification of this program. As its manifest says.
+fn activator(aumid: &str) -> Option<GUID> {
+    const CLASS: GUID = GUID::from_u128(0xbebd6a5e_1b14_4a57_a195_c772d28b6d15);
+    (aumid == WHATSAPP).then_some(CLASS)
+}
+/// Do what Windows does when a message is answered in its notification. All that can be known here is whether the
+/// program took it. Slow; not for the thread of the interface.
+pub fn answer(aumid: &str, r: &Reply, text: &str) -> Result<()> {
+    call(aumid, &r.args, Some((&r.field, text)))
+}
+/// The same for a click on the message.
+pub fn open(aumid: &str, r: &Reply) -> Result<()> {
+    call(aumid, &r.open, None)
+}
+fn call(aumid: &str, args: &str, said: Option<(&str, &str)>) -> Result<()> {
+    let class = activator(aumid).ok_or_else(|| Error::from(windows::Win32::Foundation::E_NOTIMPL))?;
+    let (id, args) = (HSTRING::from(aumid), HSTRING::from(args));
+    let said = said.map(|(k, v)| (HSTRING::from(k), HSTRING::from(v)));
+    let data: Vec<_> = said.iter().map(|(k, v)| NOTIFICATION_USER_INPUT_DATA { Key: PCWSTR(k.as_ptr()), Value: PCWSTR(v.as_ptr()) }).collect();
+    unsafe {
+        let a: INotificationActivationCallback = CoCreateInstance(&class, None, CLSCTX_LOCAL_SERVER)?;
+        if said.is_none() {
+            let _ = CoAllowSetForegroundWindow(&a, None);
+        }
+        a.Activate(&id, &args, &data)
+    }
 }
 
 /// Removing or clearing a notification through the listener does not always take: Windows keeps handing

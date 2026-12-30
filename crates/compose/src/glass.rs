@@ -2,9 +2,11 @@
 //!
 //! The shape is five numbers in one property set. Springs run on those numbers inside the
 //! compositor, and everything else is an expression of them, so no part can lag behind another.
+use crate::bend::{bend, edge_pixels, Bent};
 use crate::effect::Effect;
 use crate::gfx::Gfx;
 use crate::goo::Goo;
+use mybar_goo::lens::Lens;
 use mybar_motion::{Animated, Spring};
 use mybar_shapes::color::{Color, Palette};
 use mybar_shapes::{rect, Rect};
@@ -48,11 +50,14 @@ pub struct GlassStyle {
     /// One for each roundness, painted when it is first needed.
     shadows: RefCell<Vec<(u32, CompositionNineGridBrush)>>,
     glosses: RefCell<Vec<(u32, u32, CompositionNineGridBrush)>>,
+    edges: Edges,
     scale: f32,
 }
+/// Masks of bent edges, by corner and band.
+type Edges = Rc<RefCell<Vec<((u32, u32, u32), CompositionNineGridBrush)>>>;
 impl GlassStyle {
     pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32) -> Result<GlassStyle> {
-        Ok(GlassStyle { backdrop, shadow_reach: (40.0 * scale).round(), gfx: gfx.clone(), strength, shadows: Default::default(), glosses: Default::default(), scale })
+        Ok(GlassStyle { backdrop, shadow_reach: (40.0 * scale).round(), gfx: gfx.clone(), strength, shadows: Default::default(), glosses: Default::default(), edges: Default::default(), scale })
     }
     /// The shadow of glass with such corners. A rounder one would show dark tips of a shadow made for a sharper one.
     fn shadow(&self, corner: f32) -> Result<CompositionNineGridBrush> {
@@ -89,6 +94,25 @@ impl GlassStyle {
         self.glosses.borrow_mut().push((corner as u32, key, nine.clone()));
         Ok(nine)
     }
+}
+
+/// Where the edge is bent, for any size of glass with such a corner.
+fn edge(gfx: &Rc<Gfx>, made: &Edges, l: &Lens) -> Result<CompositionNineGridBrush> {
+    let corner = l.corner();
+    let key = (corner as u32, l.radius.round() as u32, l.band.round() as u32);
+    if let Some(e) = made.borrow().iter().find(|e| e.0 == key) {
+        return Ok(e.1.clone());
+    }
+    let n = corner * 2.0 + 2.0;
+    let px = edge_pixels(&l.resized(n, n));
+    let layer = gfx.layer()?;
+    layer.paint(n, n, 1.0, |p| p.raw(n as u32, n as u32, &px))?;
+    layer.stretch()?;
+    let nine = gfx.compositor.CreateNineGridBrush()?;
+    nine.SetInsets(corner)?;
+    nine.SetSource(layer.brush())?;
+    made.borrow_mut().push((key, nine.clone()));
+    Ok(nine)
 }
 
 /// How far `(x, y)` is outside a rounded box in the middle of a picture, `margin` from its edges, and which way is out.
@@ -162,12 +186,16 @@ pub struct Shape {
 /// Everything of a glass but its content. It is out of sight while liquid takes its place.
 pub(crate) struct Chrome {
     pub backdrop: SpriteVisual,
+    /// Over it, along the edge: the same, bent and hardly blurred.
+    pub edge: SpriteVisual,
     pub tint: SpriteVisual,
     pub gloss: SpriteVisual,
     pub shadow: SpriteVisual,
     pub rim: ShapeVisual,
     /// What makes the brush of `backdrop`, when that depends on where it is.
     pub clear: RefCell<Option<Clear>>,
+    /// What `backdrop` and `edge` show, when the glass bends it.
+    pub bent: RefCell<Option<Bent>>,
     /// How far the shadow reaches.
     pub reach: Cell<f32>,
     hidden: Cell<u32>,
@@ -178,6 +206,8 @@ pub(crate) struct Clear {
     surface: CompositionVisualSurface,
     sigma: f32,
     pal: Palette,
+    scale: f32,
+    edges: Edges,
 }
 impl Clear {
     /// So much has to be painted around the glass, or the blur along its edge would know nothing of what lies beyond.
@@ -221,7 +251,7 @@ impl Drop for Bare {
 impl Chrome {
     fn apply(&self) {
         let on = self.hidden.get() == 0;
-        for v in [&self.backdrop, &self.tint, &self.gloss, &self.shadow] {
+        for v in [&self.backdrop, &self.edge, &self.tint, &self.gloss, &self.shadow] {
             let _ = v.SetIsVisible(on);
         }
         let _ = self.rim.SetIsVisible(on);
@@ -282,8 +312,8 @@ impl Glass {
         let body = c.CreateContainerVisual()?;
         body.SetSize(Vector2 { X: overlay.0, Y: overlay.1 })?;
         body.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
-        let (backdrop, tint, gloss) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
-        for v in [&backdrop, &tint, &gloss] {
+        let (backdrop, edge, tint, gloss) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
+        for v in [&backdrop, &edge, &tint, &gloss] {
             v.StartAnimation(h!("Offset"), &pos3)?;
             v.StartAnimation(h!("Size"), &size)?;
             body.Children()?.InsertAtTop(v)?;
@@ -298,6 +328,7 @@ impl Glass {
         line.StartAnimation(h!("Offset"), &expr(h!("Vector2(g.px - g.w * g.ax + 0.5, g.py - g.h * g.ay + 0.5)"))?)?;
         line.StartAnimation(h!("Size"), &expr(h!("Vector2(Max(g.w - 1, 0), Max(g.h - 1, 0))"))?)?;
         line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Min(g.r, g.h / 2) - 0.5, Min(g.r, g.h / 2) - 0.5)"))?)?;
+        rim.Shapes()?.Append(&dark(c, &line.cast()?)?)?;
         let shape = c.CreateSpriteShapeWithGeometry(&line)?;
         shape.SetStrokeThickness(1.0)?;
         rim.Shapes()?.Append(&shape)?;
@@ -312,7 +343,7 @@ impl Glass {
             gfx: gfx.clone(),
             root,
             props,
-            chrome: Rc::new(Chrome { backdrop, tint, gloss, shadow, rim, clear: RefCell::new(None), reach: Cell::new(0.0), hidden: Cell::new(0) }),
+            chrome: Rc::new(Chrome { backdrop, edge, tint, gloss, shadow, rim, clear: RefCell::new(None), bent: RefCell::new(None), reach: Cell::new(0.0), hidden: Cell::new(0) }),
             goo: RefCell::new(None),
             content,
             above,
@@ -340,12 +371,20 @@ impl Glass {
     }
     /// Clear glass of up to that size. The compositor keeps a blurred picture at the size it was first seen in, and pulls its last lines
     /// over whatever the glass grows by. So it is made large enough from the start; what is too much lies outside the glass.
-    fn cover(&self, w: f32, h: f32) -> Result<()> {
+    /// `rests` is where it is going.
+    fn cover(&self, w: f32, h: f32, rests: Shape) -> Result<()> {
         let clear = self.chrome.clear.borrow().clone();
         let Some(l) = clear else { return Ok(()) };
         // A spring goes a little too far.
-        let (w, h) = ((w * 1.05).ceil(), (h * 1.05).ceil());
+        // An even number more, so that the picture lies on whole pixels.
+        let more = |n: f32| n + (n * 0.025).ceil() * 2.0;
+        let (w, h) = (more(w), more(h));
         self.covered.set((w, h));
+        if l.pal.bends && rests.rect.w >= 4.0 && rests.rect.h >= 4.0 && self.bent(&l, rests, (w, h)).is_ok() {
+            return Ok(());
+        }
+        self.chrome.bent.replace(None);
+        self.chrome.edge.SetBrush(None)?;
         let m = l.margin();
         let (picture, brush) = l.brush(&self.gfx.compositor, (0.0, 0.0))?;
         picture.StartAnimation(h!("Offset"), &self.expr(&HSTRING::from(format!("Vector2({w} * g.ax - g.px + {m}, {h} * g.ay - g.py + {m})")))?)?;
@@ -354,6 +393,32 @@ impl Glass {
         v.SetSize(Vector2 { X: w + m * 2.0, Y: h + m * 2.0 })?;
         v.StartAnimation(h!("Offset"), &self.expr(&HSTRING::from(format!("Vector3(g.px - {w} * g.ax - {m}, g.py - {h} * g.ay - {m}, 0)")))?)?;
         v.SetBrush(&brush)
+    }
+    fn bent(&self, l: &Clear, rests: Shape, room: (f32, f32)) -> Result<()> {
+        let c = &self.gfx.compositor;
+        let lens = Lens::new(rests.rect.w, rests.rect.h, rests.radius, l.scale);
+        let made = bend(&self.gfx, &l.surface.SourceVisual()?, |e| self.expr(&HSTRING::from(e)), &lens, room, l.sigma)?;
+        let look = |of: &CompositionSurfaceBrush, mask: Option<CompositionNineGridBrush>| -> Result<CompositionEffectBrush> {
+            let a = || CompositionEffectSourceParameter::Create(h!("behind"))?.cast::<IGraphicsEffectSource>();
+            let mut fx = seen(&a, &l.pal)?;
+            if mask.is_some() {
+                fx = Effect::within(fx.cast()?, CompositionEffectSourceParameter::Create(h!("edge"))?.cast()?);
+            }
+            let b = c.CreateEffectFactory(&fx)?.CreateBrush()?;
+            b.SetSourceParameter(h!("behind"), of)?;
+            if let Some(m) = mask {
+                b.SetSourceParameter(h!("edge"), &m)?;
+            }
+            Ok(b)
+        };
+        let (inside, along) = (look(&made.inside, None)?, look(&made.edge, Some(edge(&self.gfx, &l.edges, &lens)?))?);
+        let v = &self.chrome.backdrop;
+        v.StartAnimation(h!("Offset"), &self.expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
+        v.StartAnimation(h!("Size"), &self.expr(h!("Vector2(g.w, g.h)"))?)?;
+        v.SetBrush(&inside)?;
+        self.chrome.edge.SetBrush(&along)?;
+        self.chrome.bent.replace(Some(made));
+        Ok(())
     }
     /// A formula in which `g` is the shape.
     fn expr(&self, e: &HSTRING) -> Result<ExpressionAnimation> {
@@ -367,14 +432,18 @@ impl Glass {
         let c = &self.gfx.compositor;
         // Over other glass, a sharp picture of the desktop would hide what is there.
         let clear = match &s.backdrop {
-            Backdrop::Clear(surface) if p.blur > 0.0 && self.frost.borrow().is_none() => Some(Clear { surface: surface.clone(), sigma: p.blur * s.scale, pal: *p }),
+            Backdrop::Clear(surface) if p.blur > 0.0 && self.frost.borrow().is_none() => {
+                Some(Clear { surface: surface.clone(), sigma: p.blur * s.scale, pal: *p, scale: s.scale, edges: s.edges.clone() })
+            }
             _ => None,
         };
         self.chrome.clear.replace(clear.clone());
+        self.chrome.bent.replace(None);
+        self.chrome.edge.SetBrush(None)?;
         match &s.backdrop {
             Backdrop::Clear(_) if clear.is_some() => {
-                let now = self.target().rect;
-                self.cover(now.w, now.h)?;
+                let now = self.target();
+                self.cover(now.rect.w, now.rect.h, now)?;
             }
             Backdrop::Live | Backdrop::Clear(_) => {
                 if let Ok(behind) = c.CreateHostBackdropBrush() {
@@ -423,7 +492,9 @@ impl Glass {
         for (at, col) in p.rim {
             rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(col))?)?;
         }
-        self.chrome.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
+        self.chrome.rim.Shapes()?.GetAt(1)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
+        let around = Color::BLACK.alpha(if p.bends { AROUND } else { 0.0 });
+        self.chrome.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&c.CreateColorBrushWithColor(ui_color(around))?)?;
 
         self.chrome.shadow.SetBrush(&s.shadow(radius)?)?;
         self.chrome.reach.set(s.shadow_reach);
@@ -455,6 +526,14 @@ impl Glass {
         v.StartAnimation(h!("Offset"), &x)
     }
 
+    /// Tie it to the left edge: what stands in a row stays where it is when the row gets longer or shorter at its end.
+    pub fn lead(&self, v: &ContainerVisual, w: f32, h: f32) -> Result<()> {
+        v.SetSize(Vector2 { X: w, Y: h })?;
+        let x = self.gfx.compositor.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax, g.py - {h} * g.ay, 0)")))?;
+        x.SetReferenceParameter(h!("g"), &self.props)?;
+        v.StartAnimation(h!("Offset"), &x)
+    }
+
     fn numbers(&self, s: Shape) -> [f32; 5] {
         let (ax, ay) = self.anchor.get();
         [s.rect.x + s.rect.w * ax, s.rect.y + s.rect.h * ay, s.rect.w, s.rect.h, s.radius]
@@ -482,9 +561,11 @@ impl Glass {
             self.dry();
         }
         let (w, h) = self.covered.get();
-        if s.rect.w > w || s.rect.h > h {
+        // The bent corners of something large would lie over each other in something small.
+        let tight = self.chrome.bent.borrow().as_ref().is_some_and(|b| b.corner * 2.0 > s.rect.w.min(s.rect.h).max(4.0) + 2.0);
+        if s.rect.w > w || s.rect.h > h || tight {
             let was = self.shape(now).rect;
-            self.cover(s.rect.w.max(was.w), s.rect.h.max(was.h))?;
+            self.cover(s.rect.w.max(was.w), s.rect.h.max(was.h), s)?;
         }
         let mut vals = self.values.borrow_mut();
         for (i, a) in vals.iter_mut().enumerate() {
@@ -615,6 +696,27 @@ impl Glass {
         }
         Ok(())
     }
+    /// Come out of a neighbour: from `seed`, which lies within it, to where it belongs. What is on it follows a little later.
+    pub fn bud(&self, seed: Shape, on: Option<Spring>, time: Duration) -> Result<()> {
+        let to = self.target();
+        self.show()?;
+        self.move_to(seed, None)?;
+        self.move_to(to, on)?;
+        for v in [&self.content, &self.above] {
+            fade(v, Some(0.0), 1.0, time.mul_f32(0.4), time.mul_f32(0.2))?;
+        }
+        Ok(())
+    }
+    /// Go back into it. There it is gone without a trace.
+    pub fn withdraw(&self, seed: Shape, on: Option<Spring>, time: Duration) -> Result<()> {
+        self.move_to(seed, on)?;
+        self.visible.set(false);
+        self.fade_until.set(Some(Instant::now() + time));
+        for v in [&self.content, &self.above] {
+            fade(v, None, 0.0, time.mul_f32(0.35), Duration::ZERO)?;
+        }
+        Ok(())
+    }
     /// Be glass again, at once.
     pub fn dry(&self) {
         if self.goo.take().is_some() {
@@ -655,18 +757,32 @@ impl Glass {
 
 /// What is behind the glass, in the colours it has through it.
 fn through(c: &Compositor, behind: &CompositionBrush, p: &Palette, sigma: f32) -> Result<CompositionEffectBrush> {
-    let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
-    let brush = c.CreateEffectFactory(&seen(src.cast()?, p, sigma)?)?.CreateBrush()?;
+    let src = || -> Result<IGraphicsEffectSource> {
+        let a = CompositionEffectSourceParameter::Create(h!("behind"))?.cast()?;
+        if sigma > 0.0 {
+            Effect::blur(a, sigma).cast()
+        } else {
+            Ok(a)
+        }
+    };
+    let brush = c.CreateEffectFactory(&seen(&src, p)?)?.CreateBrush()?;
     brush.SetSourceParameter(h!("behind"), behind)?;
     Ok(brush)
 }
-fn seen(mut src: IGraphicsEffectSource, p: &Palette, sigma: f32) -> Result<IGraphicsEffect> {
-    if sigma > 0.0 {
-        src = Effect::blur(src, sigma).cast()?;
-    }
+fn seen(src: &dyn Fn() -> Result<IGraphicsEffectSource>, p: &Palette) -> Result<IGraphicsEffect> {
     // Raw blur washes colours out; put some life back.
-    let fx = Effect::saturation(src, p.life);
+    if p.fade > 0.0 {
+        return Ok(Effect::saturation(Effect::shaded(src, p.slope, p.fade)?.cast()?, p.life));
+    }
+    let fx = Effect::saturation(src()?, p.life);
     Ok(if p.slope < 1.0 { Effect::level(fx.cast()?, p.slope, p.lift) } else { fx })
+}
+/// How dark the hairline around bending glass is, on both sides of the bright one.
+const AROUND: f32 = 0.2;
+pub(crate) fn dark(c: &Compositor, along: &CompositionGeometry) -> Result<CompositionSpriteShape> {
+    let s = c.CreateSpriteShapeWithGeometry(along)?;
+    s.SetStrokeThickness(3.0)?;
+    Ok(s)
 }
 
 /// Run one number on a spring in the compositor, starting from where it is and how fast it moves.

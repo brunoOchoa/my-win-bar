@@ -24,7 +24,7 @@ const QUESTION: char = ' ';
 /// Leaves the place of the icon empty.
 const NONE: char = '\0';
 
-fn say(p: Presence) -> &'static str {
+pub fn say(p: Presence) -> &'static str {
     match p {
         Presence::Available => tr("Available"),
         Presence::Busy => tr("Busy"),

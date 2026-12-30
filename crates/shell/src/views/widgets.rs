@@ -42,6 +42,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Network => (340.0, PAD * 2.0 + TITLE + 138.0 + GAP + 62.0),
             Island::Disk => (330.0, PAD * 2.0 + TITLE + st.stats.disks.len().max(1) as f32 * (64.0 + GAP) + BUTTON),
             Island::Ai => (404.0, (PAD * 2.0 + TITLE + if plans(st).next().is_none() && st.sessions.is_empty() { 210.0 } else { plans_height(st) + sessions_height(st) - GAP }).min(max).min(620.0)),
+            Island::Chats | Island::Teams => super::chat::list_size(st, *i),
             Island::Github => (400.0, PAD * 2.0 + TITLE + 56.0 + GAP + 104.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + TITLE + 60.0 + 118.0 + GAP + 6.0 * ITEM - LOOSE),
             Island::Wallpaper => (440.0, (PAD * 2.0 + TITLE + 4.0 * (WALL + GAP) + BUTTON).min(max)),
@@ -159,6 +160,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             None => limits(ui, a),
         },
         Island::Windows => super::desk::draw(ui, a),
+        Island::Chats | Island::Teams => super::chat::list(ui, a, i),
         Island::Github => github(ui, a),
         Island::ScreenTime => screen(ui, a),
         Island::Wallpaper => {

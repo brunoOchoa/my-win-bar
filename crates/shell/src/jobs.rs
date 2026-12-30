@@ -27,6 +27,8 @@ pub enum Msg {
     NoPresence,
     /// By the name it was asked for.
     Poster(String, Option<os::image::Pixels>),
+    /// Whether the program took an answer to a message.
+    Answered(u64, bool),
     /// So many bytes of memory have become free.
     Freed(u64),
     Sessions(Vec<mybar_core::claude::Session>, Vec<String>),
@@ -43,6 +45,7 @@ pub enum Msg {
     Schemes((Option<os::power::Mode>, Vec<os::power::Plan>)),
     InUse(os::privacy::InUse),
     Notes(os::notify::Event),
+    Teams(os::teams::Event),
     Tray(os::tray::Event),
     Windows(os::wins::Change),
     Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
@@ -344,6 +347,11 @@ pub fn poster(link: &Link, name: String, series: bool) {
         let p = find();
         link.send(Msg::Poster(name, p));
     });
+}
+/// Hand an answer to the program the message came from.
+pub fn answer(link: &Link, id: u64, aumid: String, r: mybar_core::toast::Reply, text: String) {
+    let link = link.clone();
+    thread("answer", move || link.send(Msg::Answered(id, os::notify::answer(&aumid, &r, &text).is_ok())));
 }
 /// Covers are square. Of a poster that is the upper part, below a little sky: there the faces are.
 fn square(p: os::image::Pixels) -> os::image::Pixels {

@@ -22,6 +22,7 @@ pub mod stack;
 pub mod stash;
 pub mod store;
 pub mod tasks;
+pub mod teams;
 pub mod tile;
 pub mod toast;
 pub mod trail;

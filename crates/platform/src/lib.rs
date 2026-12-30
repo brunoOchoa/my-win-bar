@@ -3,6 +3,7 @@
 //! Slow or blocking calls run on worker threads and report back through a `Post` closure.
 //! Nothing here knows about the interface.
 pub mod agents;
+pub mod aim;
 pub mod apps;
 pub mod audio;
 pub mod clipboard;
@@ -18,6 +19,7 @@ pub mod spotify;
 pub mod sqlite;
 pub mod stats;
 pub mod taskbar;
+pub mod teams;
 pub mod tray;
 pub mod util;
 pub mod wallpaper;

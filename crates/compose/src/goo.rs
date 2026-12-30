@@ -3,9 +3,9 @@
 //! The outline is worked out once, as a film of paths of the same build. The compositor blends one into
 //! the next, so this moves without the program, like everything else.
 use crate::gfx::Gfx;
-use crate::glass::{cast, span, ui_color, Bare, Chrome, Glass, Shape};
-pub use mybar_goo::Cling;
-use mybar_goo::{outline, Birth, Blob, Bud, Contour, Pour, AWAY};
+use crate::glass::{cast, dark, span, ui_color, Bare, Chrome, Glass, Shape};
+use mybar_goo::{outline, Birth, Blob, Bud, Contour, Pour, Spurt, AWAY};
+pub use mybar_goo::{Cling, Jet};
 use mybar_shapes::color::{Color, Palette};
 use mybar_shapes::{rect, Rect};
 use std::cell::Cell;
@@ -76,7 +76,7 @@ fn outer(b: Blob) -> Rect {
 
 /// The colours of a rim, from its upper left to its lower right.
 fn stops(of: &Chrome) -> Result<Vec<(f32, windows::UI::Color)>> {
-    colours(&of.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.StrokeBrush()?.cast()?)
+    colours(&of.rim.Shapes()?.GetAt(1)?.cast::<CompositionSpriteShape>()?.StrokeBrush()?.cast()?)
 }
 /// One tint for a panel and its island, `b` around both, in which each has the colours it has at rest: nothing changes when the glass
 /// takes the place of the liquid. They pass into each other in the gap.
@@ -183,6 +183,25 @@ impl Goo {
                 s.SetSize(Vector2 { X: b.w, Y: b.h })?;
             }
             body.Children()?.InsertAtTop(&s)?;
+            if v == &look.backdrop {
+                // What bends is there while a piece is on its own, and at the end exactly as the glass that takes its place.
+                for (k, (of, r)) in chromes.iter().zip([panel.rect, island.rect]).enumerate() {
+                    let keys = match (k, back) {
+                        (0, false) => vec![(0.0, 0.0), (0.6, 0.0), (1.0, 1.0)],
+                        (0, true) => vec![(0.0, 1.0), (0.3, 0.0)],
+                        _ => vec![(0.0, 1.0), (0.15, 0.0), (0.7, 0.0), (1.0, 1.0)],
+                    };
+                    let a = c.CreateScalarKeyFrameAnimation()?;
+                    for (at, v) in keys {
+                        a.InsertKeyFrameWithEasingFunction(at, v, &even)?;
+                    }
+                    a.SetDuration(span(time))?;
+                    if let Some(l) = lens(of, r)? {
+                        l.StartAnimation(h!("Opacity"), &a)?;
+                        body.Children()?.InsertAtTop(&l)?;
+                    }
+                }
+            }
         }
         let rim = c.CreateShapeVisual()?;
         rim.SetSize(whole)?;
@@ -224,6 +243,7 @@ impl Goo {
                 stop.StartAnimation(h!("Color"), &a)?;
             }
             line.SetStrokeBrush(&brush)?;
+            rim.Shapes()?.Append(&around(c, of, &one.cast()?)?)?;
             rim.Shapes()?.Append(&line)?;
             lines.push((one, run));
         }
@@ -290,6 +310,32 @@ impl Drop for Goo {
 }
 
 /// The shadow of a glass at `r`, on top of what is in `host` so far.
+fn place(v: &ContainerVisual, r: Rect) -> Result<()> {
+    v.SetOffset(Vector3 { X: r.x, Y: r.y, Z: 0.0 })?;
+    v.SetSize(Vector2 { X: r.w, Y: r.h })
+}
+/// What a glass at `r` shows of what is behind, bent, on its own.
+fn lens(of: &Chrome, r: Rect) -> Result<Option<ContainerVisual>> {
+    if of.bent.borrow().is_none() {
+        return Ok(None);
+    }
+    let c = of.backdrop.Compositor()?;
+    let both = c.CreateContainerVisual()?;
+    for v in [&of.backdrop, &of.edge] {
+        let s = c.CreateSpriteVisual()?;
+        s.SetBrush(&v.Brush()?)?;
+        s.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+        both.Children()?.InsertAtTop(&s)?;
+    }
+    place(&both, r)?;
+    Ok(Some(both))
+}
+/// The dark hairline around a glass, along another line.
+fn around(c: &Compositor, of: &Chrome, along: &CompositionGeometry) -> Result<CompositionSpriteShape> {
+    let s = dark(c, along)?;
+    s.SetStrokeBrush(&of.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.StrokeBrush()?)?;
+    Ok(s)
+}
 fn shadow(host: &ContainerVisual, of: &Chrome, r: Rect) -> Result<SpriteVisual> {
     let v = host.Compositor()?.CreateSpriteVisual()?;
     v.SetBrush(&of.shadow.Brush()?)?;
@@ -341,6 +387,50 @@ impl Buds {
         }
         Ok(Buds { visual })
     }
+}
+
+/// What leaves the edge `edge` of the bar at `x`, or falls into it, in pixels of the screen. It is in nobody's way and is over after
+/// `time`. Next to the bar it is `glass` like the bar, and takes the colour `drop` as it gets away. Whoever asked for it takes it off then.
+pub fn spurt(gfx: &Gfx, (x, edge, up): (f32, f32, bool), jets: &[Jet], [glass, drop]: [Color; 2], (back, skip): (bool, f32), scale: f32, time: Duration) -> Result<ContainerVisual> {
+    let c = &gfx.compositor;
+    let far = (Spurt::REACH * scale).round();
+    let visual = c.CreateShapeVisual()?;
+    // Its size cuts off what is on the bar, where the bar itself is seen, and the line along the edge.
+    visual.SetSize(Vector2 { X: far * 2.0, Y: far })?;
+    visual.SetOffset(Vector3 { X: x - far, Y: if up { edge - far } else { edge }, Z: 0.0 })?;
+    let deep = 46.0 * scale;
+    let stem = Blob::new(0.0, if up { far + 1.0 } else { -deep - 1.0 }, far * 2.0, deep, 6.0);
+    let brush = c.CreateLinearGradientBrush()?;
+    brush.SetMappingMode(CompositionMappingMode::Absolute)?;
+    // A wave is low, so it has to take its colour sooner.
+    let turn = if jets.contains(&Jet::Wave) { 9.0 } else { 20.0 } * scale;
+    let (from, to) = if up { (far, far - turn) } else { (0.0, turn) };
+    brush.SetStartPoint(Vector2 { X: 0.0, Y: from })?;
+    brush.SetEndPoint(Vector2 { X: 0.0, Y: to })?;
+    for (at, col) in [(0.0, glass), (1.0, drop)] {
+        brush.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(col))?)?;
+    }
+    let even = c.CreateLinearEasingFunction()?;
+    for how in jets {
+        let film = Spurt { stem, x: far, up, scale, how: *how }.film(back, skip);
+        let geo = c.CreatePathGeometryWithPath(&path(gfx, &film.first().ok_or(E_NOTIMPL)?.pieces)?)?;
+        let run = c.CreatePathKeyFrameAnimation()?;
+        for f in &film {
+            run.InsertKeyFrameWithEasingFunction(f.at, &path(gfx, &f.pieces)?, &even)?;
+        }
+        run.SetDuration(span(time))?;
+        geo.StartAnimation(h!("Path"), &run)?;
+        let shape = c.CreateSpriteShapeWithGeometry(&geo)?;
+        shape.SetFillBrush(&brush)?;
+        visual.Shapes()?.Append(&shape)?;
+    }
+    let fade = c.CreateScalarKeyFrameAnimation()?;
+    for (at, v) in if back { [(0.0, 0.0), (0.3, 1.0), (1.0, 1.0)] } else { [(0.0, 1.0), (0.6, 1.0), (1.0, 0.0)] } {
+        fade.InsertKeyFrameWithEasingFunction(at, v, &even)?;
+    }
+    fade.SetDuration(span(time))?;
+    visual.StartAnimation(h!("Opacity"), &fade)?;
+    visual.cast()
 }
 
 /// The colour under the chosen row of a list. It pours from one to the next.
@@ -402,6 +492,8 @@ pub struct Pool {
     fill: [SpriteVisual; 2],
     shadows: Vec<(SpriteVisual, f32)>,
     lights: Vec<SpriteVisual>,
+    /// What each of them bends.
+    lenses: Vec<Option<ContainerVisual>>,
     /// Behind it is a picture of the wallpaper, which stays as big as the screen, see `Goo::new`.
     still: bool,
     /// Behind it is a live picture that has to be told where it is painted.
@@ -413,8 +505,8 @@ pub struct Pool {
     _bare: Vec<Bare>,
 }
 impl Pool {
-    /// The one that is `held` lies above the others. `under` lies below the glasses, `over` above them.
-    pub fn new(gfx: &Rc<Gfx>, glasses: &[&Glass], held: usize, p: &Palette, under: &ContainerVisual, over: &ContainerVisual) -> Result<Pool> {
+    /// The one that is `held` lies above the others, and `covers` what is on them, unless it has nothing to show yet. `under` lies below the glasses, `over` above them.
+    pub fn new(gfx: &Rc<Gfx>, glasses: &[&Glass], (held, covers): (usize, bool), p: &Palette, under: &ContainerVisual, over: &ContainerVisual) -> Result<Pool> {
         let c = &gfx.compositor;
         let look = &glasses.first().ok_or(E_NOTIMPL)?.chrome;
         let whole = look.rim.Size()?;
@@ -425,7 +517,7 @@ impl Pool {
         body.SetSize(whole)?;
         body.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
         let fill = [c.CreateSpriteVisual()?, c.CreateSpriteVisual()?];
-        let mut picture = None;
+        let (mut picture, mut lenses) = (None, vec![]);
         for (v, of) in fill.iter().zip([&look.backdrop, &look.tint]) {
             let clear = look.clear.borrow().clone().filter(|_| of == &look.backdrop);
             match clear {
@@ -438,6 +530,15 @@ impl Pool {
             }
             v.SetSize(whole)?;
             body.Children()?.InsertAtTop(v)?;
+            if v == &fill[0] {
+                for g in glasses {
+                    let l = lens(&g.chrome, g.target().rect)?;
+                    if let Some(l) = &l {
+                        body.Children()?.InsertAtTop(l)?;
+                    }
+                    lenses.push(l);
+                }
+            }
         }
         let mut lights = vec![];
         for g in glasses {
@@ -460,16 +561,17 @@ impl Pool {
             brush.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(col.alpha(col.a * 0.8)))?)?;
         }
         line.SetStrokeBrush(&brush)?;
+        rim.Shapes()?.Append(&around(c, look, &geo.cast()?)?)?;
         rim.Shapes()?.Append(&line)?;
         under.Children()?.InsertAtBottom(&below)?;
         over.Children()?.InsertAtBottom(&rim)?;
         let bare = glasses.iter().map(|g| Bare::new(&g.chrome)).collect();
         let around = c.CreatePathGeometry()?;
-        let roots: Vec<_> = glasses.iter().enumerate().filter(|g| g.0 != held).map(|g| g.1.root.clone()).collect();
+        let roots: Vec<_> = glasses.iter().enumerate().filter(|g| covers && g.0 != held).map(|g| g.1.root.clone()).collect();
         for r in &roots {
             r.SetClip(&c.CreateGeometricClipWithGeometry(&around)?)?;
         }
-        Ok(Pool { gfx: gfx.clone(), below, rim, geo, fill, shadows, lights, still, picture, around, roots, last: vec![], _bare: bare })
+        Ok(Pool { gfx: gfx.clone(), below, rim, geo, fill, shadows, lights, lenses, still, picture, around, roots, last: vec![], _bare: bare })
     }
     /// Where the glasses are now, in the order they were given. The one that is `held` reaches out for the others by `melt` pixels.
     pub fn pour(&mut self, shapes: &[Shape], held: usize, melt: f32) -> Result<()> {
@@ -506,6 +608,11 @@ impl Pool {
         for (v, s) in self.lights.iter().zip(shapes) {
             v.SetOffset(Vector3 { X: s.rect.x, Y: s.rect.y, Z: 0.0 })?;
             v.SetSize(Vector2 { X: s.rect.w, Y: s.rect.h })?;
+        }
+        for (v, s) in self.lenses.iter().zip(shapes) {
+            if let Some(v) = v {
+                place(v, s.rect)?;
+            }
         }
         self.last = blobs;
         Ok(())

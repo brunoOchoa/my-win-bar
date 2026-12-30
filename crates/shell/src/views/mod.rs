@@ -1,5 +1,6 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
+pub mod chat;
 pub mod clips;
 pub mod desk;
 pub mod home;
@@ -54,6 +55,7 @@ pub fn title(st: &State, w: &What) -> String {
     match w {
         What::Home => tr("Home").into(),
         What::Media => tr("Music").into(),
+        What::Chat => st.chat.as_ref().map_or(String::new(), |n| n.title.clone()),
         What::Start => tr("Start").into(),
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
@@ -88,11 +90,13 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
         What::Widget(I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,
         What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
+        What::Island(I::Chats | I::Teams) | What::Widget(I::Chats | I::Teams) => NOTES | ICONS | VIEW | CLOCK | APPS,
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
         What::Media => MEDIA | PLAYERS | SOUND | ICONS | APPS | VIEW,
+        What::Chat => VIEW | EDIT | ICONS,
         What::Home => TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Code => PILL | VIEW,
@@ -153,6 +157,7 @@ pub fn key(st: &State, w: &What) -> Key {
         ),
         // The words change, the time next to them only counts.
         What::Island(I::Ai) => (format!("ai{:?}", steps::cells(st, 2).0.into_iter().map(|l| (l.top, l.below, l.line.tone)).collect::<Vec<_>>()), String::new()),
+        What::Island(i @ (I::Chats | I::Teams)) => (format!("{i:?}{:?}{:?}", chat::on_bar(st, *i), st.teams), String::new()),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
@@ -173,6 +178,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Widget(mybar_core::config::Island::Ai) if st.told.is_some() => widgets::told_size(st, sh),
         What::Home => home::size(st, ctx),
         What::Media => media::size(st, ctx),
+        What::Chat => chat::size(st, sh),
         What::Start => start::size(st, ctx),
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
@@ -227,6 +233,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Island(i) => bar::draw(ui, *i),
         What::Home => home::draw(ui),
         What::Media => media::draw(ui),
+        What::Chat => chat::draw(ui),
         What::Start => start::draw(ui),
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
@@ -256,7 +263,8 @@ fn asks(st: &State, id: u32) -> Option<&mybar_core::claude::Ask> {
 }
 pub fn card_height(st: &State, id: u32) -> f32 {
     let (w, h) = mybar_core::stack::CARD;
-    h + asks(st, id).map_or(0.0, |a| ask_height(st, a, w - INSET * 2.0) + INSET - ASK_UP)
+    let answer = st.stack.card(id).is_some_and(|n| n.reply.is_some());
+    h + asks(st, id).map_or(0.0, |a| ask_height(st, a, w - INSET * 2.0) + INSET - ASK_UP) + if answer { chat::card_height(st) + INSET - ASK_UP } else { 0.0 }
 }
 /// The measures of all panels: around what is in one, its title, and the name of a part of it.
 pub const PAD: f32 = 18.0;
@@ -424,6 +432,10 @@ fn note(ui: &mut Ui, id: u32, front: bool) {
     if let Some(w) = wants {
         let top = mybar_core::stack::CARD.1 - ASK_UP;
         ask(ui, rect(a.x + INSET, a.y + top, a.w - INSET * 2.0, a.h - top - INSET), w, Act::CardOpen(id));
+    }
+    if n.reply.is_some() {
+        let top = mybar_core::stack::CARD.1 - ASK_UP;
+        chat::card(ui, rect(a.x + INSET, a.y + top, a.w - INSET * 2.0, a.h - top - INSET), id);
     }
 }
 

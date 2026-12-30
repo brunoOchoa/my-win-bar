@@ -21,6 +21,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
+    items.retain(|i| crate::state::chat_app(i.kind).is_none() || st.apart(i.kind));
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
     loop {
@@ -30,9 +31,9 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         if ctx.apps >= n.min(4) && room >= least {
             break;
         }
-        // Too tight: apps matter more than the widgets, and those furthest from the pill go first.
+        // Too tight: apps matter more than the widgets, and those furthest from the pill go first. WhatsApp and Teams are apps too.
         let far = |i: &Item<Island>| order.iter().position(|o| *o == i.kind).unwrap_or(mid).abs_diff(mid);
-        let Some(out) = items.iter().filter(|i| !i.kind.fixed()).max_by_key(|i| far(i)).map(|i| i.kind) else { break };
+        let Some(out) = items.iter().filter(|i| !i.kind.fixed() && crate::state::chat_app(i.kind).is_none()).max_by_key(|i| far(i)).map(|i| i.kind) else { break };
         items.retain(|i| i.kind != out);
     }
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
@@ -138,6 +139,30 @@ mod tests {
     fn screen(w: f32, h: f32) -> (Ctx, State) {
         let look = mybar_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         (Ctx { apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))
+    }
+    #[test]
+    fn whatsapp_is_an_icon_or_a_part_of_its_own() {
+        use mybar_platform::notify::{Note, WHATSAPP};
+        let (mut ctx, mut st) = screen(1600.0, 900.0);
+        let sh = shared();
+        st.tasks = vec![mybar_core::tasks::Task { id: WHATSAPP.into(), windows: vec![], pinned: true }];
+        let mut look = |st: &State| (st.tasks_on(0).len(), islands(st, &sh, &mut ctx, None).iter().any(|i| i.0 == Island::Chats));
+        st.owner.insert(7, WHATSAPP.into());
+        assert_eq!(look(&st), (1, false), "not without having asked for it");
+        st.cfg.bar.order.push(Island::Chats);
+        assert_eq!(look(&st), (0, true));
+        st.owner.clear();
+        assert_eq!(look(&st), (1, false));
+        // Without a window, but somebody has written.
+        let reply = Some(mybar_core::toast::Reply { field: "a".into(), args: "b".into(), open: String::new() });
+        let n = Note { id: 1, app: "WhatsApp".into(), aumid: WHATSAPP.into(), title: "Ola".into(), body: "Hi".into(), at: 1, face: None, link: None, reply };
+        st.hear(&n);
+        st.notes.push(n);
+        assert_eq!(look(&st), (0, true));
+        st.notes.clear();
+        assert_eq!(look(&st), (1, false));
+        st.chatting = Some(Island::Chats);
+        assert_eq!(look(&st), (0, true));
     }
     #[test]
     fn what_is_moved_by_hand_stays_on_the_screen() {

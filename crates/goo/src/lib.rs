@@ -1,5 +1,6 @@
 //! Rounded rectangles that melt into one another, and the drop a panel is born from.
 //! Only numbers: no OS code and no dependencies.
+pub mod lens;
 
 /// A rounded rectangle. `melt` is how far, in pixels, it reaches out for the blobs before it; 0 keeps it apart.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -269,6 +270,69 @@ impl Bud {
     }
 }
 
+/// What a part of the bar does above an icon when a window comes out of it. Backwards, the window has gone into it.
+#[derive(Clone, Copy, Debug)]
+pub struct Spurt {
+    /// A piece of the bar, wide enough that its corners are out of sight.
+    pub stem: Blob,
+    pub x: f32,
+    /// Away from the bar is up: it is at the lower edge of the screen.
+    pub up: bool,
+    pub scale: f32,
+    pub how: Jet,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Jet {
+    /// It swells out of the edge, tears off, gets smaller and is gone: how large it is, and how far it leans to the side.
+    Drop(f32, f32),
+    /// The edge only rises and settles again.
+    Wave,
+}
+impl Spurt {
+    /// Seconds.
+    pub const TIME: f32 = 0.52;
+    /// How far it gets, and as much to both sides is enough for all of it.
+    pub const REACH: f32 = 76.0;
+    pub fn at(&self, t: f32) -> Blob {
+        let k = self.scale;
+        let place = |far: f32, x: f32, w: f32, h: f32, melt: f32| {
+            let y = if self.up { self.stem.y - far * k } else { self.stem.y + self.stem.h + far * k };
+            Blob { x: x - w * k / 2.0, y: y - h * k / 2.0, w: w * k, h: h * k, r: w.min(h) * k / 2.0, melt: melt * k }
+        };
+        match self.how {
+            Jet::Wave => {
+                let rise = ((t / Self::TIME).clamp(0.0, 1.0).powf(0.75) * std::f32::consts::PI).sin();
+                place(mix(-22.0, -9.0, rise), self.x, 40.0, 40.0, 34.0 * rise)
+            }
+            Jet::Drop(size, lean) => {
+                let go = spring(t, 11.0, 0.95);
+                let r = mix(11.0, 5.0, smooth(0.24, Self::TIME, t)) * size;
+                // Long while it is fast.
+                let long = 10.0 * size * smooth(0.0, 0.08, t) * (1.0 - smooth(0.12, 0.3, t));
+                let melt = 22.0 * smooth(0.0, 0.06, t) * (1.0 - smooth(0.14, 0.26, t));
+                place(mix(-14.0, 40.0 + 12.0 * size, go), self.x + lean * k * mix(0.3, 1.0, go), r * 2.0 - long * 0.3, r * 2.0 + long, melt)
+            }
+        }
+    }
+    /// `skip`: which part of it, from the beginning, is left out.
+    pub fn film(&self, back: bool, skip: f32) -> Vec<Frame> {
+        let steps = (Self::TIME * 60.0).ceil() as usize;
+        let mut out = vec![];
+        for i in 0..=steps {
+            let at = i as f32 / steps as f32;
+            add(&mut out, at, &[self.stem, self.at(at * Self::TIME)]);
+        }
+        if back {
+            out.reverse();
+            out.iter_mut().for_each(|f| f.at = 1.0 - f.at);
+        }
+        out.retain(|f| f.at >= skip);
+        let first = out.first().map_or(0.0, |f| f.at);
+        out.iter_mut().for_each(|f| f.at = (f.at - first) / (1.0 - first));
+        out
+    }
+}
+
 /// The colour of what is chosen, on its way from one row to another: it draws together in the old one, falls as a drop
 /// where the finger was, and runs out to both ends of the new one.
 #[derive(Clone, Copy, Debug)]
@@ -416,6 +480,8 @@ pub struct Cling {
     gone: f32,
     /// Where the tail is.
     tail: f32,
+    /// Nobody holds it: it lets go by itself after that long.
+    wait: Option<f32>,
 }
 impl Cling {
     /// How far it reaches at most, for the neighbours that lie 8 apart to be drawn in well before they touch.
@@ -425,7 +491,11 @@ impl Cling {
 
     /// `x` is the middle of the part.
     pub fn new(x: f32) -> Cling {
-        Cling { melt: 0.0, held: true, gone: 0.0, tail: x }
+        Cling { melt: 0.0, held: true, gone: 0.0, tail: x, wait: None }
+    }
+    /// A part that comes out of its neighbour, or goes back into it, by itself.
+    pub fn alone(x: f32) -> Cling {
+        Cling { melt: Self::REACH, wait: Some(0.24), ..Self::new(x) }
     }
     pub fn hold(&mut self, held: bool) {
         if self.held == held {
@@ -436,6 +506,10 @@ impl Cling {
     }
     /// `dt` later its middle is at `x`.
     pub fn step(&mut self, dt: f32, x: f32) {
+        if let Some(w) = self.wait {
+            self.wait = Some(w - dt).filter(|w| *w > 0.0);
+            self.held = self.wait.is_some();
+        }
         if self.held {
             self.melt = (self.melt + 240.0 * dt).min(Self::REACH);
         } else {
@@ -455,7 +529,7 @@ impl Cling {
     }
     /// Nothing changes any more as long as the part stays where it is.
     pub fn still(&self, x: f32) -> bool {
-        self.held && self.melt >= Self::REACH && self.tail(x) == 0.0
+        self.held && self.wait.is_none() && self.melt >= Self::REACH && self.tail(x) == 0.0
     }
     pub fn over(&self) -> bool {
         !self.held && self.gone >= Self::LETTING_GO
@@ -489,6 +563,20 @@ pub fn bead(radius: f32, thin: f32) -> Contour {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_nobody_holds_lets_go_by_itself() {
+        let mut c = Cling::alone(0.0);
+        let mut t = 0.0;
+        while !c.over() {
+            assert!(!c.still(0.0), "it would never be looked at again");
+            assert!(t > 0.2 || c.melt(0.0) == Cling::REACH);
+            c.step(0.008, 0.0);
+            t += 0.008;
+            assert!(t < 1.0);
+        }
+        assert!(c.melt(0.0) < 0.5 && t > 0.5);
+    }
 
     const ISLAND: Blob = Blob::new(900.0, 1020.0, 80.0, 42.0, 21.0);
     const PANEL: Blob = Blob::new(700.0, 400.0, 480.0, 590.0, 38.0);
@@ -697,5 +785,33 @@ mod tests {
         assert!(outline(&[Blob { x: f32::NAN, ..ISLAND }]).is_empty());
         outline(&[Blob::new(0.0, 0.0, 0.0, 0.0, 0.0)]);
         outline(&[Blob::new(0.0, 0.0, 9000.0, 4000.0, 38.0), Blob::new(5.0, 5.0, 1.0, 1.0, 90.0).melting(400.0)]);
+    }
+
+    #[test]
+    fn a_spurt_leaves_the_bar_once_and_falls_back_the_same_way() {
+        for (up, how) in [(true, Jet::Drop(1.0, 0.0)), (false, Jet::Drop(1.0, 0.0)), (true, Jet::Drop(0.6, 32.0)), (true, Jet::Wave)] {
+            let s = Spurt { stem: Blob::new(0.0, 100.0, 152.0, 46.0, 6.0), x: 76.0, up, scale: 1.0, how };
+            // Hidden in the bar at first, and free of it at the end, or back in it.
+            let (a, b) = (s.at(0.0), s.at(Spurt::TIME));
+            let inside = |b: Blob| b.y >= 100.0 && b.y + b.h <= 146.0;
+            assert!(inside(a), "{a:?}");
+            if how == Jet::Wave {
+                assert!(inside(b) && !inside(s.at(Spurt::TIME / 2.0)), "{b:?}");
+            } else {
+                assert!(if up { b.y + b.h < 80.0 } else { b.y > 166.0 }, "{b:?}");
+            }
+            for i in 0..=20 {
+                let b = s.at(Spurt::TIME * i as f32 / 20.0);
+                assert!((100.0 - b.y).max(b.y + b.h - 146.0) < Spurt::REACH && b.x > 0.0 && b.x + b.w < 152.0, "{b:?}");
+            }
+            for (back, skip) in [(false, 0.0), (true, 0.0), (true, 0.5)] {
+                let film = s.film(back, skip);
+                if how != Jet::Wave && skip == 0.0 {
+                    assert_eq!(film.windows(2).filter(|w| w[0].torn != w[1].torn).count(), 1);
+                    assert_eq!(film[0].torn, back);
+                }
+                assert!(film.windows(2).all(|w| w[0].at < w[1].at) && film[0].at.abs() < 1e-3 && (film[film.len() - 1].at - 1.0).abs() < 1e-3);
+            }
+        }
     }
 }

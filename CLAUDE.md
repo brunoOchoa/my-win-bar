@@ -76,10 +76,19 @@ O programa se chama **myBar** (`myBar.exe`; caixas `mybar-*`). "Smooth" só fica
   O desfoque ao vivo do Windows é forte e não dá para reduzir. Por isso o Líquido tem o seu, na barra e nos painéis: `crates/compose/src/behind.rs`
   junta imagens vivas da área de trabalho e das janelas que estão sob o vidro (`wins::below`), e o borrado é o `blur` da paleta (`Backdrop::Clear`).
   Usa partes do Windows sem documentação; se faltarem, volta ao vidro do Windows (`Backdrop::Live`), que os outros temas ainda usam.
-  O dono quer **chapado e reto**: uma cor só, sem brilho, sem degradê e sem distorção nas beiradas (já foi tentado, e ele não gostou). O que diz que é
-  vidro é uma linha fina em volta (`rim`; nos cartões, `Ui::edge`). Pinte cartões com `ui.plate` e barras com `ui.tube`.
+  O dono quer **chapado**: uma cor só, sem brilho e sem degradê. Em 30/12/2026 ele escolheu a deformação leve ("Beira e ondas", só no Líquido,
+  `Palette::bends`): a beira entorta o que está atrás e o meio ondula pouco. A conta está em `goo/src/lens.rs` (com testes); quem monta é
+  `compose/src/bend.rs`: a imagem viva é cortada em faixas deitadas e, disso, em faixas em pé (na barra, só as deitadas), que só mudam de lugar;
+  o borrado vem depois e esconde as emendas. **Nunca aumente nem encolha uma faixa**: a placa de vídeo foi de 2% para 23%.
+  **O gargalo é o processador do `dwm`**, uma linha só para todos os monitores, e não a placa: com quadradinhos no lugar das faixas (uns 2 mil por
+  painel) ele ficou em 100% e as animações caíram para 35 quadros por segundo em tudo. Poucas peças e poucas imagens intermediárias
+  (`CompositionVisualSurface`); há teste do número de faixas. Pelo mesmo motivo, janela escondida atrás de outra não entra na imagem
+  (`layout::seen_through`). Ao mexer no vidro, meça quadros (`DwmFlush`) e o processador do `dwm`, com 14 janelas e algo se mexendo atrás.
+  Em volta há uma linha clara fina entre duas escuras (`rim`; nos cartões, `Ui::edge`).
+  Na gota e ao arrastar vão cópias da mesma lente (`lens` em `compose/src/goo.rs`), senão ela aparecia de repente no fim. Pinte cartões com `ui.plate` e barras com `ui.tube`.
   O Windows guarda o borrado no tamanho em que o viu primeiro: por isso `Glass::cover` o pede já no tamanho final.
-  O Líquido também escurece o claro (`slope`).
+  O Líquido escurece mais o que é mais claro (`slope` e `fade`, `Effect::shaded`): o texto se lê em qualquer fundo (há teste), sem medir nada.
+  O escolhido de uma lista é preenchido com a cor de destaque, por baixo do texto (`Palette::chosen`, `chosen` em `surface.rs`).
 - A gota tem de terminar **igual** ao painel parado: cantos exatos (`even` e `snap` em `goo`, com teste) e as cores que cada um tem no fim (`tint` em
   `compose/src/goo.rs`). Nada pode aparecer só depois dela.
 - A sombra é oca (`shadow_pixels`): nada de preto por baixo do vidro, senão ele aparece quando o vidro some ou estica.
@@ -140,11 +149,48 @@ O programa se chama **myBar** (`myBar.exe`; caixas `mybar-*`). "Smooth" só fica
 - Com `MYBAR_TEST` só se arrumam janelas com `mybar-test` no título. Teste assim, nunca com as janelas de quem está usando o PC.
 - Ferramentas de captura de tela não contam como tela cheia (`fullscreen`), senão a barra sai durante o print.
 
+## Para onde as janelas vão ao minimizar
+- O Windows pergunta onde fica o botão da janela (`HSHELL_GETMINRECT`), e quem responde é `platform/src/aim.rs`, numa linha própria: ele espera pouco e,
+  sem resposta, manda a janela para o alto da tela. A resposta são quatro números de 16 bits, não o `RECT` da documentação. Essa linha também ouve o resto
+  do gancho do shell e repassa à barra. Os lugares vêm de `Overlay::aims` e `App::aim`, a cada vez que a barra se refaz.
+- Abrir e fechar não passam por aí: o Windows usa uma animação fixa, que não mexemos. O que a barra toca por cima do ícone ao abrir, fechar,
+  minimizar e restaurar é escolha do usuário (`look.windows`: Gota, Onda, Respingo, Pulo ou nada; `Spurt` e `Jet` em `goo`, `spurt` em
+  `compose/src/goo.rs` e em `overlay.rs`). Ao minimizar toca só o fim, quando a janela chega. `Comings` e `folded` em `core/src/tasks.rs` (com testes)
+  dizem quando: não vale tela de abertura, troca de área de trabalho nem três janelas de uma vez. No estilo calmo não aparece.
+
 ## Status do Teams
 - O Teams entrega ao Windows as opções do menu do seu ícone; nós as lemos do arquivo da lista (`CustomDestinations`) e as chamamos com os mesmos
   argumentos (`--set-presence-to-busy`). O formato não é documentado: se mudar, as opções somem do menu. Nunca mude o status do usuário em testes.
 - O status de agora só existe como desenho no ícone da bandeja (`Presence::on_icon`, pelas cores). Com novidade, o Teams põe um sininho vermelho no lugar:
   aí o status não se sabe, e nós mostramos o sininho também.
+
+## Responder ao WhatsApp
+- O aviso traz o campo e o botão de resposta (`toast::reply`, com testes: só vale quando não há dúvida). `notify::answer` faz o que o Windows faria:
+  chama o próprio WhatsApp (`INotificationActivationCallback`). Só para ele (`activator`); outro programa precisa da classe do manifesto dele.
+- Os cartões não recebem o teclado: "Responder" abre `What::Chat` (`views/chat.rs`). As respostas prontas (`alerts.phrases`) saem com um clique, mas não nos
+  primeiros 700 ms do cartão, para um clique perdido não enviar nada.
+- Uma mensagem nova nunca troca o destinatário do painel aberto: dois contatos podem ter o mesmo nome.
+- A parte na barra é `Island::Chats` (`waiting` em `views/chat.rs`); o painel dela é a lista (`State::talks`). Quantas esperam = quantos avisos da pessoa ainda
+  existem no Windows: o WhatsApp os tira quando são lidos, também no celular. Em "não perturbe", a barra mostra só o número.
+- Essa parte só existe com uma janela do WhatsApp aberta ou uma mensagem esperando (`State::chats_apart`); aí o ícone sai de entre os apps (`tasks_on`).
+  Nunca os dois. O dono não quer ícone solto nem repetido.
+- Uma parte que entra na barra nasce da ponta da vizinha (dos ícones, se estiverem ao lado) e volta para ela (`bud` em `overlay.rs`, `Glass::bud` e
+  `withdraw`). O pescoço é o mesmo líquido de quando se arrasta (`Pool`, `Cling::alone`): o programa redesenha quadros por meio segundo.
+  Os ícones ficam presos à ponta esquerda da sua parte (`Glass::lead`), senão pulavam quando ela mudava de largura.
+- O que foi dito fica só na memória (`State::said`, 200 no máximo), nunca no disco nem em registros. Só se sabe que o WhatsApp recebeu, não que entregou.
+- **Nunca envie uma mensagem em teste** sem o sim do usuário para aquela mensagem.
+
+## Mensagens do Teams
+- O Teams nunca usa os avisos do Windows: mostra uma janela dele (`TeamsWebView`, sempre a mesma). `platform/src/teams.rs` a lê e responde por
+  acessibilidade (UI Automation); o que cada peça significa está em `core/src/teams.rs`, com testes. Nada disso é documentado: pode mudar.
+- Nada roda enquanto não há aviso (gancho só no processo do Teams); com um na tela, olha a cada 450 ms. A janela tem o campo de resposta só no
+  tamanho "Confortável", e por uns 5 s. Depois disso (`State::answerable`), a resposta é copiada e a conversa se abre no Teams.
+- Para esconder o aviso, a janela ganha uma região vazia (`SetWindowRgn`); o que não for mensagem (chamadas) é mostrado de novo. Ela **tem de ser
+  desfeita** ao sair: `teams::restore`, chamado também pelo vigia (`guard.rs`) e por `--restore`.
+- O gancho é chamado de dentro do `GetMessageW`, que não volta sozinho: por isso ele posta uma mensagem à própria linha. Sem isso, em 30/12/2026, um aviso
+  de 45 s (uma chamada ou reunião) ficou escondido por 20 s. O teste `what_is_no_message_comes_into_sight_by_itself` repete o caso. Passados 8 s, tudo é mostrado.
+- Desliga em Ajustes → Mensagens (`alerts.teams`, `alerts.teams_alone`, `alerts.whatsapp`), onde estão também os limites e o consumo. O Teams vem desligado.
+- Testes à mão, sem o Teams: `cargo test -p mybar-platform --release -- --ignored what_it_costs` (consumo), `what_it_sees` e `what_it_writes`.
 
 ## Capa do que toca
 - O Stremio não entrega a capa. Pelo nome, `jobs::poster` a busca em `v3-cinemeta.strem.io` (só para o Stremio; desliga em `feeds.posters`).

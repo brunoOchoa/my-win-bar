@@ -237,6 +237,9 @@ impl App {
             }
             Act::NoteOpen(id) => {
                 let note = self.st.notes.iter().find(|n| n.id == id).or(self.st.toast.as_ref().map(|t| &t.note)).cloned();
+                if let Some(n) = note.as_ref().filter(|n| n.reply.is_some()) {
+                    return self.chat_about(n.clone(), at);
+                }
                 self.dismiss(id);
                 match note {
                     Some(notify::Note { link: Some(l), .. }) => self.act(Act::Url(l), at),
@@ -249,6 +252,9 @@ impl App {
                 let note = self.st.stack.card(card).cloned();
                 let session = self.st.stack.sessions.get(&card).cloned();
                 self.drop_card(card);
+                if let Some(n) = note.as_ref().filter(|n| n.reply.is_some()) {
+                    return self.open_message(n, at);
+                }
                 if let Some(s) = session {
                     if self.go_to(&s.host, &s.pids, at) {
                         return;
@@ -261,6 +267,42 @@ impl App {
                 }
             }
             Act::CardDismiss(card) => self.drop_card(card),
+            Act::CardReply(card, text) => {
+                let Some(n) = self.st.stack.card(card).cloned() else { return };
+                match text {
+                    Some(_) if self.st.stack.since.elapsed() < Duration::from_millis(700) => return,
+                    Some(t) => self.reply(&n, &t, at),
+                    None => self.chat_about(n, at),
+                }
+                // Its message stays in the list until the program itself takes it back.
+                self.st.stack.cards.retain(|c| c.0 != card);
+                self.st.stack.keep(|_| true);
+                self.dirty |= topic::NOTES;
+            }
+            Act::ChatSend(t) => {
+                if let Some(n) = self.st.chat.clone() {
+                    self.reply(&n, &t, at);
+                }
+            }
+            Act::ChatOpen => {
+                if let Some(n) = self.st.chat.clone() {
+                    self.open_message(&n, at);
+                }
+            }
+            Act::Talk(app, who) => {
+                if let Some(n) = self.st.talks.iter().find(|t| t.aumid == app && t.talk() == who).cloned() {
+                    self.chat_about(n, at);
+                }
+            }
+            Act::TalkDrop(app, who) => {
+                let theirs = |n: &notify::Note| n.aumid == app && n.talk() == who;
+                self.st.talks.retain(|t| !theirs(t));
+                for id in self.st.notes.iter().filter(|n| n.reply.is_some() && theirs(n)).map(|n| n.id).collect::<Vec<_>>() {
+                    self.dismiss(id);
+                }
+                self.st.teams_new.retain(|n| !theirs(n));
+                self.dirty |= topic::NOTES;
+            }
             Act::CardsSpread => {
                 self.st.stack.open = true;
                 self.st.stack.until = Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds.max(4) as u64);
@@ -591,6 +633,47 @@ impl App {
         wins::activate(h);
         true
     }
+    /// The panel with what somebody wrote. The answer goes to this very message: another one of the same name may be
+    /// from somebody else, so a new message never changes whom an open panel writes to.
+    fn chat_about(&mut self, n: notify::Note, at: At) {
+        let same = |c: &notify::Note| (&c.aumid, &c.title, &c.reply) == (&n.aumid, &n.title, &n.reply);
+        if !self.st.chat.as_ref().is_some_and(same) {
+            self.st.drafts.remove(&Field::Reply);
+        }
+        self.st.hear(&n);
+        if n.aumid == mybar_platform::apps::TEAMS {
+            // Its own notification may wait for the answer now.
+            self.to.teams(mybar_platform::teams::Cmd::Hold(n.talk().into()));
+        }
+        self.st.chat = Some(n);
+        self.open(What::Chat, Some(at.monitor), None);
+        self.set_field(Some(Field::Reply));
+    }
+    /// Hand over an answer. Where that is no longer possible it is copied, and the conversation opens to paste it.
+    fn reply(&mut self, n: &notify::Note, text: &str, at: At) {
+        if self.st.answerable(n) {
+            self.answer_message(n, text);
+        } else if !self.run.hands_off && self.copy(text) {
+            self.open_message(n, at);
+        }
+    }
+    /// Its conversation, in the program itself.
+    fn open_message(&mut self, n: &notify::Note, at: At) {
+        if n.aumid == mybar_platform::apps::TEAMS {
+            self.st.teams_new.retain(|m| !same_talk(m, n));
+            self.dirty |= topic::NOTES;
+            wins::let_forward();
+            return match n.link.clone() {
+                Some(l) => self.act(Act::Url(l), at),
+                None => self.show(&n.aumid),
+            };
+        }
+        self.show(&self.st.sender(n));
+        if let (Some(r), false) = (n.reply.clone(), self.run.hands_off) {
+            let id = n.aumid.clone();
+            util::thread("open message", move || drop(notify::open(&id, &r)));
+        }
+    }
     fn show(&mut self, id: &str) {
         // On whatever screen it is.
         let all: Vec<isize> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| w.hwnd).collect();
@@ -629,7 +712,10 @@ impl App {
     }
     fn dismiss(&mut self, id: u32) {
         if id != 0 {
-            self.to.notes(notify::Cmd::Remove(id));
+            if id < TEAMS_NOTES {
+                self.to.notes(notify::Cmd::Remove(id));
+            }
+            self.st.teams_new.retain(|n| n.id != id);
             self.st.notes.retain(|n| n.id != id);
             self.st.stack.keep(|n| n.id != id);
         }
@@ -678,6 +764,22 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips => {}
+            Field::Reply => {
+                if let Some(n) = self.st.chat.clone().filter(|_| !text.is_empty()) {
+                    clear(self);
+                    self.reply(&n, &text, self.keyboard());
+                }
+            }
+            Field::Phrase => {
+                if !text.is_empty() {
+                    clear(self);
+                    self.set(|c| {
+                        if !c.alerts.phrases.contains(&text) {
+                            c.alerts.phrases.push(text)
+                        }
+                    });
+                }
+            }
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.

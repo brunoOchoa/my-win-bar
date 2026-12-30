@@ -19,12 +19,13 @@ use mybar_core::presence::Presence;
 use mybar_core::release::{Memory, News, Version};
 use mybar_core::stash::StashKind;
 use mybar_core::store::{self, KeptTimer};
+use mybar_core::tasks::Trip;
 use mybar_core::tray_menu::{self, Foreground, MenuFocus};
 use mybar_core::usage::{self, Turn};
 use mybar_core::{rect, Rect};
 use mybar_motion::{Motion, Speed, Style};
 use mybar_platform as os;
-use mybar_platform::{audio, keys, media, net, notify, power, spotify, taskbar, tray, util, wins};
+use mybar_platform::{audio, keys, media, net, notify, power, spotify, taskbar, teams, tray, util, wins};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -141,6 +142,8 @@ pub struct Services {
     pub net: Sender<net::Cmd>,
     /// While something needs them.
     pub notes: Option<Sender<notify::Cmd>>,
+    /// Only for those who want it.
+    pub teams: Option<teams::Teams>,
     pub light: Sender<power::Cmd>,
     pub power: Sender<power::Pick>,
     pub stats: Sender<StatsAsk>,
@@ -151,6 +154,11 @@ impl Services {
     pub fn notes(&self, c: notify::Cmd) {
         if let Some(to) = &self.notes {
             let _ = to.send(c);
+        }
+    }
+    pub fn teams(&self, c: teams::Cmd) {
+        if let Some(to) = &self.teams {
+            to.send(c);
         }
     }
 }
@@ -233,6 +241,13 @@ pub struct App {
     /// The player whose sound moves the bars.
     listening: Option<String>,
     used: (String, i64),
+    /// Messages of Teams so far, and whether its own notifications are out of sight.
+    /// Windows that were opened and closed, and what is to be played for them: the app, its screen, where its icon was, and what the window did.
+    comings: mybar_core::tasks::Comings,
+    spurts: Vec<(String, isize, Option<Rect>, Trip)>,
+    began: Instant,
+    teams_count: u32,
+    teams_hidden: bool,
     /// The last notification shown, and when.
     said: (String, Instant),
     /// How many times in a row the screens could not be set up.
@@ -303,6 +318,7 @@ impl App {
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
             net: net::start(link.post(Msg::Net)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
+            teams: None,
             light: power::brightness(link.post(Msg::Screens)),
             power: power::schemes(link.post(Msg::Schemes)),
             stats: jobs::stats(&link),
@@ -356,6 +372,11 @@ impl App {
             visible: true,
             listening: None,
             used: (String::new(), util::now()),
+            comings: Default::default(),
+            spurts: vec![],
+            began: Instant::now(),
+            teams_count: 0,
+            teams_hidden: false,
             said: (String::new(), Instant::now()),
             failed: 0,
             tray_click: None,
@@ -396,6 +417,7 @@ impl App {
         for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Sessions, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
+        a.follow_teams();
         a.arrived();
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
@@ -491,6 +513,12 @@ impl App {
         self.screens.iter_mut().for_each(Overlay::look_behind);
     }
     fn refresh(&mut self, dirty: u32) {
+        let chatting = match self.panel() {
+            Some(What::Chat) => self.st.chat.as_ref().map(|n| chat_island(&n.aumid)),
+            Some(What::Widget(i)) if chat_app(*i).is_some() => Some(*i),
+            _ => None,
+        };
+        self.st.chatting = chatting.filter(|i| self.st.apart(*i));
         let mut failed = false;
         for s in &mut self.screens {
             failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
@@ -527,7 +555,26 @@ impl App {
         }
         self.check_focus();
         self.demand();
+        self.aim();
+        // After the bar has made room for a new icon.
+        for (id, monitor, was, trip) in std::mem::take(&mut self.spurts) {
+            let n = self.screens.iter().position(|s| s.ctx.monitor == monitor).or(self.screens.iter().position(|s| s.ctx.monitor == self.st.main));
+            if let Some(s) = n.and_then(|n| self.screens.get_mut(n)) {
+                let _ = s.spurt(&self.st, self.motion, &id, was, trip);
+            }
+        }
         crate::uia::publish(self);
+    }
+    /// Tell Windows where each window shrinks to and grows from: its app on the bar of its screen, or else of the main one.
+    fn aim(&self) {
+        let of = |m: isize| self.screens.iter().find(|s| s.ctx.monitor == m);
+        let Some(main) = of(self.st.main).or(self.screens.first()) else { return };
+        let bars: HashMap<isize, _> = self.screens.iter().map(|s| (s.ctx.monitor, s.aims())).collect();
+        let windows = self.st.wins.iter().filter_map(|w| {
+            let (apps, rest) = bars.get(&w.monitor).or(bars.get(&main.ctx.monitor))?;
+            Some((w.hwnd, self.st.owner.get(&w.hwnd).and_then(|id| apps.get(id)).copied().or(*rest)?))
+        });
+        mybar_platform::aim::set(mybar_platform::aim::Aims { windows: windows.collect(), rest: bars.get(&main.ctx.monitor).and_then(|b| b.1) });
     }
 
     /// Start and stop whatever costs something, depending on what is on show.
@@ -656,6 +703,7 @@ impl App {
             Tick::Windows if self.overview.is_some() => self.look_around(),
             Tick::Windows => {
                 self.windows();
+                self.to.teams(teams::Cmd::Look);
                 self.survey_shown();
                 self.look_around();
                 self.look_behind();
@@ -999,6 +1047,9 @@ impl App {
             self.left_waiting();
         }
         self.used.0 = self.st.owner.get(&h).cloned().unwrap_or_default();
+        if self.used.0 == os::apps::TEAMS {
+            self.teams_read();
+        }
     }
 
     pub fn message(&mut self, m: Msg) {
@@ -1167,6 +1218,18 @@ impl App {
                 self.poster();
             }
             Msg::NoPresence => self.say("Teams", tr("That did not work")),
+            Msg::Answered(id, took) => {
+                if let Some(s) = self.st.said.iter_mut().find(|s| s.id == id) {
+                    s.mine = Some(if took { Sent::Passed } else { Sent::Failed });
+                    let (who, text) = (s.who.clone(), s.text.clone());
+                    // Where nobody sees the line, it has to be told.
+                    if !took && self.panel() != Some(&What::Chat) {
+                        self.say(&format!("{who}: {}", tr("This was not sent")), &text);
+                    }
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Msg::Teams(e) => self.teams_says(e),
             Msg::Freed(n) => {
                 st.freed = Some(Ok(n));
                 crate::uia::announce(self, &crate::views::widgets::freed(n));
@@ -1629,6 +1692,24 @@ impl App {
             // Its picture was looked for while there was no window to ask.
             self.to.loader.load(t.id.clone(), t.windows.first().copied());
         }
+        // The first look at them opens nothing.
+        if !st.wins.is_empty() {
+            let before: Vec<(isize, String)> = st.wins.iter().filter_map(|w| Some((w.hwnd, st.owner.get(&w.hwnd)?.clone()))).collect();
+            let now = self.began.elapsed().as_secs_f64();
+            for (id, trip) in self.comings.between(&before, &pairs, wins::elsewhere, now) {
+                let of = |list: &[wins::Win], owner: &HashMap<isize, String>| list.iter().find(|w| owner.get(&w.hwnd) == Some(&id)).map(|w| w.monitor);
+                let opened = trip == Trip::Opened;
+                let monitor = if opened { of(&list, &owner) } else { of(&st.wins, &st.owner) }.unwrap_or(st.main);
+                let on = |m: isize| self.screens.iter().find(|s| s.ctx.monitor == m);
+                let was = on(monitor).or(on(st.main)).filter(|_| !opened).and_then(|s| s.button(&id));
+                self.spurts.push((id, monitor, was, trip));
+            }
+            let state = |list: &[wins::Win]| list.iter().map(|w| (w.hwnd, w.minimized)).collect::<Vec<_>>();
+            for (h, trip) in mybar_core::tasks::folded(&state(&st.wins), &state(&list)) {
+                let monitor = list.iter().find(|w| w.hwnd == h).map_or(st.main, |w| w.monitor);
+                self.spurts.push((owner[&h].clone(), monitor, None, trip));
+            }
+        }
         if tasks != st.tasks || list != st.wins {
             self.dirty |= topic::APPS;
         }
@@ -1725,6 +1806,7 @@ impl App {
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
+        self.veil_teams();
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
             let overview = self.overview.is_some();
@@ -1857,6 +1939,10 @@ impl App {
             What::Weather | What::Quick(_) => Island::Status,
             What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
             What::Windows(_) => Island::Apps,
+            What::Chat => match self.st.chat.as_ref().map(|n| chat_island(&n.aumid)) {
+                Some(i) if self.st.apart(i) => i,
+                _ => Island::Pill,
+            },
             _ => Island::Pill,
         };
         let from = from.or_else(|| {
@@ -2068,11 +2154,18 @@ impl App {
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
                 self.st.notes = v;
+                if !self.st.cfg.alerts.whatsapp {
+                    self.st.notes.iter_mut().for_each(|n| n.reply = None);
+                }
+                for i in (0..self.st.notes.len()).rev().collect::<Vec<_>>() {
+                    self.st.hear(&self.st.notes[i].clone());
+                }
+                self.dirty |= topic::VIEW;
                 let notes = &self.st.notes;
-                self.st.stack.keep(|c| c.id == 0 || notes.iter().any(|n| n.id == c.id));
+                self.st.stack.keep(|c| c.id == 0 || c.id >= TEAMS_NOTES || notes.iter().any(|n| n.id == c.id));
                 // Pictures of people go when their messages do.
-                let notes = &self.st.notes;
-                self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
+                let notes = || self.st.notes.iter().chain(&self.st.chat).chain(&self.st.talks);
+                self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
                 let fresh: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id) && !self.st.cfg.alerts.muted.contains(&n.aumid)).cloned().collect();
                 for n in fresh.into_iter().rev() {
                     self.toast(n);
@@ -2108,7 +2201,95 @@ impl App {
             }
         }
         if self.st.cfg.alerts.in_pill && !self.quiet() {
-            self.stack(n, self.st.cfg.alerts.seconds);
+            // Time to read it and to think of an answer.
+            let secs = self.st.cfg.alerts.seconds;
+            let secs = if n.reply.is_some() { secs.max(12) } else { secs };
+            self.stack(n, secs);
+        }
+    }
+    /// Start or stop reading what Teams shows, as the settings say.
+    fn follow_teams(&mut self) {
+        let on = self.st.cfg.alerts.teams && !self.run.hands_off;
+        if on && self.to.teams.is_none() {
+            self.to.teams = Some(teams::start(self.link.post(Msg::Teams)));
+        } else if !on && self.to.teams.take().is_none() && !self.run.hands_off {
+            // One that did not end properly may have left it out of sight.
+            teams::restore();
+        }
+        self.teams_hidden = false;
+        self.veil_teams();
+    }
+    /// Its own notification is only out of sight while ours is sure to be seen instead, or while nobody wants to see any.
+    fn veil_teams(&mut self) {
+        let a = &self.st.cfg.alerts;
+        // Nobody watches over a trial, so it could leave them out of sight for good.
+        let hide = a.teams && a.teams_alone && a.in_pill && !a.muted.iter().any(|m| m == os::apps::TEAMS) && !self.game && self.covered.is_empty() && !self.run.trial;
+        if hide != self.teams_hidden {
+            self.teams_hidden = hide;
+            self.to.teams(teams::Cmd::Hide(hide));
+        }
+    }
+    fn teams_says(&mut self, e: teams::Event) {
+        if self.to.teams.is_none() {
+            return;
+        }
+        match e {
+            teams::Event::Message(m) => {
+                self.teams_count = (self.teams_count + 1) % TEAMS_NOTES;
+                let n = notify::Note {
+                    id: TEAMS_NOTES + self.teams_count,
+                    app: self.st.app_name(os::apps::TEAMS),
+                    aumid: os::apps::TEAMS.into(),
+                    title: m.who,
+                    body: m.text,
+                    at: util::now(),
+                    face: None,
+                    link: Some(mybar_core::teams::link(&m.talk)),
+                    reply: Some(mybar_core::toast::Reply { field: String::new(), args: m.talk.clone(), open: String::new() }),
+                };
+                self.st.teams_live = Some(m.talk);
+                self.st.hear(&n);
+                self.st.teams_new.push(n.clone());
+                let over = self.st.teams_new.len().saturating_sub(200);
+                self.st.teams_new.drain(..over);
+                if !self.st.cfg.alerts.muted.contains(&n.aumid) {
+                    self.toast(n);
+                }
+            }
+            teams::Event::Gone(talk) => {
+                self.st.teams_live.take_if(|t| *t == talk);
+            }
+            teams::Event::Answered(id, took) => self.link.send(Msg::Answered(id, took)),
+        }
+        self.dirty |= topic::NOTES | topic::VIEW;
+    }
+    /// They have been looked at.
+    fn teams_read(&mut self) {
+        if !self.st.teams_new.is_empty() {
+            self.st.teams_new.clear();
+            self.dirty |= topic::NOTES | topic::VIEW;
+        }
+    }
+    /// Answer a message. Once it has left there is no way back, so this is only ever called for a click or Enter.
+    pub fn answer_message(&mut self, n: &notify::Note, text: &str) {
+        let (Some(r), text) = (n.reply.clone(), text.trim()) else { return };
+        // The second half of a double click.
+        let twice = self.said.0 == format!("> {text}") && self.said.1.elapsed() < Duration::from_millis(900);
+        if text.is_empty() || twice {
+            return;
+        }
+        self.said = (format!("> {text}"), Instant::now());
+        self.st.hear(n);
+        let id = self.st.say_mine(n, text);
+        self.dirty |= topic::VIEW | topic::NOTES;
+        if self.run.hands_off {
+            return;
+        }
+        if n.aumid == os::apps::TEAMS {
+            self.st.teams_new.retain(|m| !same_talk(m, n));
+            self.to.teams(teams::Cmd::Answer(r.args, text.into(), id));
+        } else {
+            jobs::answer(&self.link, id, n.aumid.clone(), r, text.into());
         }
     }
     /// What comes next, if somebody can see it.
@@ -2143,7 +2324,7 @@ impl App {
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
-        let n = notify::Note { id: 0, app: mybar_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
+        let n = notify::Note { id: 0, app: mybar_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None, reply: None };
         self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
@@ -2224,7 +2405,12 @@ impl App {
                 self.st.tray = v;
                 self.dirty |= topic::TRAY;
                 let teams = self.st.tray.iter().find(|t| tray::of_teams(t)).and_then(|t| t.image.as_ref()).and_then(|p| Presence::on_icon(p.w as usize, p.h as usize, &p.bgra));
+                self.to.teams(teams::Cmd::Look);
                 if teams != self.st.teams {
+                    // Its bell goes when all is read, wherever that was.
+                    if self.st.teams == Some(mybar_core::presence::Sign::News) && teams.is_some() {
+                        self.teams_read();
+                    }
                     self.st.teams = teams;
                     self.dirty |= topic::APPS;
                 }
@@ -2234,7 +2420,7 @@ impl App {
                 let id = self.st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None });
+                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None, reply: None });
                 }
             }
         }
@@ -2396,6 +2582,7 @@ impl App {
             at: util::now(),
             face: None,
             link: None,
+            reply: None,
         };
         // Whoever waits may wait a little longer to be seen.
         let secs = if n.phase.waits() { self.st.cfg.alerts.seconds.max(30) } else { self.st.cfg.alerts.seconds };
@@ -2670,6 +2857,25 @@ impl App {
             self.st.events.clear();
             self.later(Tick::Calendars, 0);
         }
+        if (was.alerts.teams, was.alerts.whatsapp) != (now.alerts.teams, now.alerts.whatsapp) {
+            for (on, app) in [(now.alerts.teams, os::apps::TEAMS), (now.alerts.whatsapp, notify::WHATSAPP)] {
+                if !on {
+                    self.st.forget_chats(app);
+                }
+            }
+            if was.alerts.teams != now.alerts.teams {
+                self.follow_teams();
+            }
+            // Look again at what is there, with or without the way to answer.
+            self.to.notes = None;
+        }
+        if was.look.windows != now.look.windows {
+            // Show what was chosen, on the first app there is.
+            if let Some(t) = self.st.tasks.first() {
+                self.spurts.push((t.id.clone(), self.st.main, None, Trip::Opened));
+                self.dirty |= topic::APPS;
+            }
+        }
         if now.reads_notifications() != self.to.notes.is_some() {
             self.to.notes = now.reads_notifications().then(|| notify::start(self.link.post(Msg::Notes)));
             self.st.notes.clear();
@@ -2737,6 +2943,7 @@ impl App {
         self.save();
         audio::stop_listening();
         keys::stop();
+        self.to.teams = None;
         tray::stop();
         self.screens.clear();
         if !self.run.trial {

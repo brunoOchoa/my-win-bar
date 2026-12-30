@@ -163,6 +163,10 @@ pub struct Palette {
     pub life: f32,
     pub slope: f32,
     pub lift: f32,
+    /// How much of it is gone where it is bright, 0–1; 0 darkens all of it alike.
+    pub fade: f32,
+    /// Whether the glass bends what is behind it.
+    pub bends: bool,
     /// How much what is behind it is blurred, in units of the interface. 0: as much as Windows does, which is a lot.
     pub blur: f32,
     /// The light inside the edge, 0–1.
@@ -204,6 +208,8 @@ impl Palette {
                 life: 1.55,
                 slope: 1.0,
                 lift: 0.0,
+                fade: 0.0,
+                bends: false,
                 blur: 0.0,
                 gloss: 0.18,
                 shade: 1.0,
@@ -211,7 +217,7 @@ impl Palette {
         }
         if skin == Skin::Liquid {
             // Hardly any colour of its own. Bright things behind are darkened instead, or nothing could be read on it.
-            let ink = |more: f32| rgb(0x0c0f15).alpha(0.08 + (strength - 0.3) * 0.4 + more);
+            let ink = rgb(0x0c0f15).alpha((strength - 0.3) * 0.4);
             return Self {
                 dark: true,
                 text: rgb(0xffffff),
@@ -225,17 +231,19 @@ impl Palette {
                 line: Color::WHITE.alpha(0.13),
                 accent,
                 on_accent,
-                tint: [(0.0, ink(0.06)), (0.45, ink(0.06)), (1.0, ink(0.06))],
+                tint: [(0.0, ink), (0.45, ink), (1.0, ink)],
                 solid: rgb(0x191c22),
                 // One thin line, a little brighter where it catches the light.
-                rim: [(0.0, Color::WHITE.alpha(0.3)), (0.35, Color::WHITE.alpha(0.2)), (0.65, Color::WHITE.alpha(0.18)), (1.0, Color::WHITE.alpha(0.26))],
+                rim: [(0.0, Color::WHITE.alpha(0.46)), (0.35, Color::WHITE.alpha(0.28)), (0.65, Color::WHITE.alpha(0.26)), (1.0, Color::WHITE.alpha(0.42))],
                 good: rgb(0x4ade80),
                 warn: rgb(0xff8a5c),
                 bad: rgb(0xff6577),
-                life: 1.2,
-                slope: 0.6,
-                lift: 0.02,
-                blur: 6.0,
+                life: 1.15,
+                slope: 0.93,
+                lift: 0.0,
+                fade: 0.52,
+                bends: true,
+                blur: 12.0,
                 gloss: 0.0,
                 shade: 0.8,
             };
@@ -268,6 +276,8 @@ impl Palette {
                 life: 1.55,
                 slope: 1.0,
                 lift: 0.0,
+                fade: 0.0,
+                bends: false,
                 blur: 0.0,
                 gloss: 0.4,
                 shade: 1.0,
@@ -305,6 +315,8 @@ impl Palette {
                 life: 1.35,
                 slope: 1.0,
                 lift: 0.0,
+                fade: 0.0,
+                bends: false,
                 blur: 0.0,
                 gloss: 0.5,
                 shade: 0.6,
@@ -314,11 +326,19 @@ impl Palette {
     /// The same with denser glass, for panels: there is more to read on them than on the bar.
     pub fn panel(mut self) -> Self {
         // Clear glass is of one colour from top to bottom.
-        let first = if self.blur > 0.0 { 0.08 } else { 0.18 };
-        for (i, (_, c)) in self.tint.iter_mut().enumerate() {
-            c.a = (c.a + if i == 0 { first } else { 0.08 }).min(0.97);
+        let more = if self.blur > 0.0 { [0.02; 3] } else { [0.18, 0.08, 0.08] };
+        for ((_, c), more) in self.tint.iter_mut().zip(more) {
+            c.a = (c.a + more).min(0.97);
         }
         self
+    }
+    /// What lies under the chosen one of a list on clear glass: the accent, dark enough for white words.
+    pub fn chosen(&self) -> Color {
+        let (h, s, mut l) = self.accent.hsl();
+        while l > 0.05 && Color::from_hsl(h, s, l).contrast(Color::WHITE) < 4.5 {
+            l *= 0.97;
+        }
+        Color::from_hsl(h, s, l)
     }
 }
 
@@ -379,6 +399,28 @@ mod tests {
                     assert!(b.1.a >= a.1.a && b.1.a <= 0.97);
                 }
             }
+        }
+    }
+    #[test]
+    fn clear_glass_keeps_dark_colours_and_makes_bright_ones_readable() {
+        for strength in [0.3, 0.45, 0.95] {
+            let p = Palette::new(Skin::Liquid, AMBER, strength).panel();
+            let seen = |v: f32| {
+                let (_, ink) = p.tint[0];
+                let v = v * (p.slope - p.fade * v);
+                Color { r: v + (ink.r - v) * ink.a, g: v + (ink.g - v) * ink.a, b: v + (ink.b - v) * ink.a, a: 1.0 }
+            };
+            for i in 0..=20 {
+                assert!(p.text.contrast(seen(i as f32 / 20.0)) >= 4.5, "{strength} {i}");
+            }
+            assert!(strength > 0.5 || seen(0.2).r > 0.15);
+        }
+    }
+    #[test]
+    fn white_words_are_read_on_the_chosen_one() {
+        for h in (0..360).step_by(15) {
+            let p = Palette::new(Skin::Liquid, vivid(Color::from_hsl(h as f32, 0.9, 0.4)), 0.5);
+            assert!(p.chosen().contrast(Color::WHITE) >= 4.5, "{h}");
         }
     }
     #[test]

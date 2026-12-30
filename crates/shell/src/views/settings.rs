@@ -28,6 +28,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Home => (g::HOME, tr("Home panel")),
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
+        Page::Messages => (g::CHAT, tr("Messages")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
         Page::Ai => (g::BOLT, tr("AI limits")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
@@ -56,7 +57,18 @@ pub fn draw(ui: &mut Ui, p: Page) {
         }
         ui.spot(r, name, 12.0, Act::Open(What::Settings(x))).role = Role::Radio(on);
         let mut q = r.inset(11.0, 0.0);
-        ui.p.icon(gl, q.cut_left(18.0), 15.0, if on { c.accent } else { c.dim });
+        ui.p.icon(
+            gl,
+            q.cut_left(18.0),
+            15.0,
+            if !on {
+                c.dim
+            } else if ui.clear() {
+                c.text
+            } else {
+                c.accent
+            },
+        );
         q.cut_left(11.0);
         ui.text(name, q, 13.0, if on { 600 } else { 400 }, c.text);
         if x == Page::About && ui.st.update.newer().is_some() {
@@ -195,6 +207,8 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Disk => tr("Disks"),
         Island::Network => tr("Network"),
         Island::Ai => tr("AI limits"),
+        Island::Chats => "WhatsApp",
+        Island::Teams => "Teams",
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
@@ -202,6 +216,12 @@ pub fn island_name(i: Island) -> &'static str {
     }
 }
 
+/// The part of the bar for the messages of one program.
+fn own_island(l: &mut List, i: Island) {
+    let on = l.ui.st.cfg.bar.order.contains(&i);
+    let act = Act::Set(Rc::new(move |c: &mut Config| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) }));
+    l.switch(tr("Show this island"), tr("While it is open or a message waits, in place of its icon"), on, act);
+}
 fn rows(l: &mut List, p: Page) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -238,6 +258,13 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
+            if cfg.look.style == MotionStyle::Springy {
+                l.pick(
+                    tr("Windows and their icons"),
+                    tr("Opening, closing, minimising"),
+                    picks!(cfg.look.windows, look.windows; tr("Drop") => WindowPlay::Drop, tr("Wave") => WindowPlay::Wave, tr("Splash") => WindowPlay::Splash, tr("Hop") => WindowPlay::Hop, tr("None") => WindowPlay::Off),
+                );
+            }
             l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
             l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
             if !st.look.animations {
@@ -356,6 +383,36 @@ fn rows(l: &mut List, p: Page) {
                 l.button(tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"), tr("Open settings"), Act::Url("ms-settings:privacy-notifications".into()));
             }
             l.button(tr("Windows shows its own banners too"), tr("You can switch them off there"), tr("Open settings"), Act::Url("ms-settings:notifications".into()));
+        }
+        Page::Messages => {
+            l.section("WhatsApp");
+            l.toggle(tr("Messages on the bar"), tr("Read and answer them from here"), cfg.alerts.whatsapp, |c| c.alerts.whatsapp ^= true);
+            if cfg.alerts.whatsapp {
+                own_island(l, Island::Chats);
+            }
+            l.note(tr("Cost: next to nothing. The bar reads the notifications Windows keeps, as it does for every program."));
+            l.note(tr("Limits: with WhatsApp closed or its notifications off, nothing arrives. Whether an answer was delivered is only seen in WhatsApp."));
+            l.section("Teams");
+            l.toggle(tr("Messages on the bar"), tr("Read and answer them from here"), cfg.alerts.teams, |c| {
+                c.alerts.teams ^= true;
+                if c.alerts.teams && !c.bar.order.contains(&Island::Teams) {
+                    let at = c.bar.order.iter().position(|i| *i == Island::Apps).map_or(c.bar.order.len(), |i| i + 1);
+                    c.bar.order.insert(at, Island::Teams);
+                }
+            });
+            if cfg.alerts.teams {
+                own_island(l, Island::Teams);
+                l.toggle(tr("Hide its own notifications"), tr("Those of messages only; calls and meetings still show"), cfg.alerts.teams_alone, |c| c.alerts.teams_alone ^= true);
+            }
+            l.note(tr("Cost: nothing while no message comes, and about 0.3 seconds of work for each one, shared with Teams."));
+            l.note(tr("Limits: Teams hands its messages to nobody, so the bar reads them from its notification. In “Do not disturb” none arrive. Answers need the size “Comfy” in Teams and only work for about five seconds. A call may show up to 0.6 seconds late. If an update of Teams breaks this, its own notifications come back."));
+            l.section(tr("Quick replies"));
+            l.note(tr("They stand on the card of a message. One click sends them."));
+            for t in &cfg.alerts.phrases {
+                let k = t.clone();
+                l.button(t, "", tr("Remove"), Act::Set(Rc::new(move |c| c.alerts.phrases.retain(|x| *x != k))));
+            }
+            l.field(tr("One more"), "", Field::Phrase, "Ok!");
         }
         Page::Keys => {
             l.section(tr("Taken over from Windows"));

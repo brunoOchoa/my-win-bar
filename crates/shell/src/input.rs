@@ -760,6 +760,7 @@ impl App {
         match self.panel()? {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
+            What::Chat => Some(Field::Reply),
             _ => None,
         }
     }

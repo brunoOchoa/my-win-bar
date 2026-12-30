@@ -28,6 +28,8 @@ pub enum What {
     Home,
     /// What is playing.
     Media,
+    /// What somebody wrote, and a field to answer.
+    Chat,
     Start,
     Code,
     /// What was copied, to choose from.
@@ -100,6 +102,7 @@ pub enum Page {
     Home,
     Search,
     Alerts,
+    Messages,
     Keys,
     Ai,
     Feeds,
@@ -108,7 +111,8 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Music, Page::Privacy, Page::About];
+    pub const ALL: [Page; 13] =
+        [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Messages, Page::Keys, Page::Ai, Page::Feeds, Page::Music, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -137,6 +141,10 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// An answer to a message.
+    Reply,
+    /// One more of those to choose from.
+    Phrase,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -230,6 +238,14 @@ pub enum Act {
     /// The same for a card on the stack, by its own number.
     CardOpen(u32),
     CardDismiss(u32),
+    /// Answer the message of a card: with these words at once, or in a panel.
+    CardReply(u32, Option<String>),
+    /// Send this to whoever the panel is about.
+    ChatSend(String),
+    ChatOpen,
+    /// Go on with somebody: the program and the name. Or forget them until they write again.
+    Talk(String, String),
+    TalkDrop(String, String),
     /// Spread the stack out.
     CardsSpread,
     /// Show a thread of T3 Code.
@@ -334,6 +350,46 @@ pub struct Toast {
     /// Where a click leads.
     pub to: To,
 }
+/// Something that was written to somebody or by them, while we ran. Kept nowhere else.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Said {
+    pub aumid: String,
+    /// The conversation, see `Note::talk`.
+    pub talk: String,
+    pub who: String,
+    pub text: String,
+    /// `None`: they wrote it.
+    pub mine: Option<Sent>,
+    /// To find it again once we know how that went.
+    pub id: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sent {
+    Going,
+    /// The program took it. More is not told.
+    Passed,
+    Failed,
+}
+/// Messages of Teams have numbers from here on. Windows, which knows nothing of them, counts from one.
+pub const TEAMS_NOTES: u32 = 1 << 31;
+/// The program behind a part of the bar for messages.
+pub fn chat_app(i: Island) -> Option<&'static str> {
+    match i {
+        Island::Chats => Some(os::notify::WHATSAPP),
+        Island::Teams => Some(os::apps::TEAMS),
+        _ => None,
+    }
+}
+pub fn chat_island(app: &str) -> Island {
+    if app == os::apps::TEAMS {
+        Island::Teams
+    } else {
+        Island::Chats
+    }
+}
+pub fn same_talk(a: &os::notify::Note, b: &os::notify::Note) -> bool {
+    (&a.aumid, a.talk()) == (&b.aumid, b.talk())
+}
 /// The messages that have just come, on one screen.
 #[derive(Clone, Debug)]
 pub struct Stack {
@@ -341,6 +397,8 @@ pub struct Stack {
     pub cards: Vec<(u32, os::notify::Note)>,
     pub open: bool,
     pub until: Instant,
+    /// When the last one came. A click right after that was meant for something else.
+    pub since: Instant,
     pub monitor: isize,
     /// The cards that are about a session of Claude Code.
     pub sessions: HashMap<u32, mybar_core::claude::News>,
@@ -348,13 +406,14 @@ pub struct Stack {
 }
 impl Stack {
     fn new() -> Stack {
-        Stack { cards: vec![], open: false, until: Instant::now(), monitor: 0, sessions: Default::default(), last: 0 }
+        Stack { cards: vec![], open: false, until: Instant::now(), since: Instant::now(), monitor: 0, sessions: Default::default(), last: 0 }
     }
     pub fn put(&mut self, n: os::notify::Note, until: Instant) -> u32 {
         self.last += 1;
         self.cards.insert(0, (self.last, n));
         self.cards.truncate(mybar_core::stack::MOST);
         self.until = until;
+        self.since = Instant::now();
         self.tidy();
         self.last
     }
@@ -500,6 +559,13 @@ pub struct State {
     pub notes_denied: bool,
     pub toast: Option<Toast>,
     pub stack: Stack,
+    /// The message that is being answered, and what was said, the oldest first.
+    pub chat: Option<os::notify::Note>,
+    pub said: Vec<Said>,
+    /// The last message of everybody who has written since we run, the newest first.
+    pub talks: Vec<os::notify::Note>,
+    /// Its panel is open: what that came out of stays, even once nothing waits any more.
+    pub chatting: Option<Island>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
@@ -573,6 +639,10 @@ pub struct State {
     pub presences: Vec<mybar_core::presence::Presence>,
     /// What it says now, as far as its icon shows it.
     pub teams: Option<mybar_core::presence::Sign>,
+    /// Messages of Teams nobody has looked at yet. It does not tell when they are read, so what counts is that it is in front.
+    pub teams_new: Vec<os::notify::Note>,
+    /// The conversation whose notification still stands there.
+    pub teams_live: Option<String>,
     /// The poster of what Stremio plays, by its name.
     pub poster: Option<(String, Option<Arc<Pixels>>)>,
     pub claude_ready: bool,
@@ -627,6 +697,10 @@ impl State {
             notes: vec![],
             notes_denied: false,
             toast: None,
+            chat: None,
+            said: vec![],
+            talks: vec![],
+            chatting: None,
             stack: Stack::new(),
             code: None,
             shot: None,
@@ -678,6 +752,8 @@ impl State {
             desk: Default::default(),
             presences: vec![],
             teams: None,
+            teams_new: vec![],
+            teams_live: None,
             poster: None,
             claude_ready: false,
             claude_hooked: false,
@@ -697,6 +773,62 @@ impl State {
     }
     pub fn clock(&self, minutes: i64) -> String {
         mybar_core::date::clock(minutes, self.h24())
+    }
+    /// Remember what somebody wrote, once.
+    pub fn hear(&mut self, n: &os::notify::Note) {
+        let known = |s: &Said| s.mine.is_none() && s.id == (n.at as u64) << 32 | n.id as u64;
+        if n.reply.is_some() && !self.said.iter().any(known) {
+            let id = (n.at as u64) << 32 | n.id as u64;
+            self.keep_said(Said { aumid: n.aumid.clone(), talk: n.talk().into(), who: n.title.clone(), text: n.body.clone(), mine: None, id });
+            self.talks.retain(|t| !same_talk(t, n));
+            self.talks.insert(0, n.clone());
+            self.talks.truncate(12);
+        }
+    }
+    /// Whether a program for messages has a part of the bar to itself: while it has a window or a message waits.
+    /// Otherwise it is an icon among the others, never both.
+    pub fn apart(&self, i: Island) -> bool {
+        let Some(app) = chat_app(i) else { return false };
+        let on = if i == Island::Teams { self.cfg.alerts.teams } else { self.cfg.alerts.whatsapp };
+        let open = || self.owner.values().any(|o| o == app);
+        on && self.cfg.bar.order.contains(&i) && (self.chatting == Some(i) || open() || self.talks_of(app).any(|n| self.waits_from(n) > 0))
+    }
+    /// The conversations of one program, the latest first.
+    pub fn talks_of<'a>(&'a self, app: &'a str) -> impl Iterator<Item = &'a os::notify::Note> {
+        self.talks.iter().filter(move |n| n.aumid == app)
+    }
+    /// Whether an answer can still be handed over. Teams takes one only while its own notification stands.
+    pub fn answerable(&self, n: &os::notify::Note) -> bool {
+        n.aumid != os::apps::TEAMS || self.teams_live.as_deref() == Some(n.talk())
+    }
+    /// Nothing of this program is kept any longer.
+    pub fn forget_chats(&mut self, app: &str) {
+        self.said.retain(|s| s.aumid != app);
+        self.talks.retain(|n| n.aumid != app);
+        self.stack.keep(|n| n.aumid != app || n.reply.is_none());
+        if app == os::apps::TEAMS {
+            self.teams_new.clear();
+            self.teams_live = None;
+        }
+    }
+    /// How many of their messages wait. The program takes a notification back once it has been read, here or on the phone.
+    pub fn waits_from(&self, n: &os::notify::Note) -> usize {
+        self.notes.iter().chain(&self.teams_new).filter(|m| m.reply.is_some() && same_talk(m, n)).count()
+    }
+    /// The last thing said between them.
+    pub fn last_said(&self, n: &os::notify::Note) -> Option<&Said> {
+        self.said.iter().rev().find(|s| s.aumid == n.aumid && s.talk == n.talk())
+    }
+    /// And what was answered. Gives the number it can be found by.
+    pub fn say_mine(&mut self, n: &os::notify::Note, text: &str) -> u64 {
+        let id = self.said.iter().filter(|s| s.mine.is_some()).map(|s| s.id).max().unwrap_or(0) + 1;
+        self.keep_said(Said { aumid: n.aumid.clone(), talk: n.talk().into(), who: n.title.clone(), text: text.into(), mine: Some(Sent::Going), id });
+        id
+    }
+    fn keep_said(&mut self, s: Said) {
+        self.said.push(s);
+        let over = self.said.len().saturating_sub(200);
+        self.said.drain(..over);
     }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())
@@ -750,10 +882,12 @@ impl State {
     }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
+        let mut tasks = self.tasks.clone();
+        tasks.retain(|t| ![Island::Chats, Island::Teams].iter().any(|i| chat_app(*i) == Some(t.id.as_str()) && self.apart(*i)));
         if !self.own_only(monitor) {
-            return self.tasks.clone();
+            return tasks;
         }
-        mybar_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && w.monitor == monitor))
+        mybar_core::tasks::only(&tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && w.monitor == monitor))
     }
     /// The windows an app button of that screen stands for, front to back. If they are all elsewhere, those.
     pub fn windows_on(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {

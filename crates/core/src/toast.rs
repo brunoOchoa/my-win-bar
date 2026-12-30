@@ -54,11 +54,46 @@ pub fn face(xml: &str) -> Option<Face> {
         rest = &rest[i + 6..];
         let tag = &rest[..rest.find('>')?];
         if attr(tag, "placement").is_some_and(|p| p.eq_ignore_ascii_case("appLogoOverride")) {
-            let path = file(&attr(tag, "src")?)?;
+            let src = attr(tag, "src")?;
+            let path = file(&src).or_else(|| hosted(&src).then_some(src))?;
             return Some(Face { path, round: attr(tag, "hint-crop").is_some_and(|c| c.eq_ignore_ascii_case("circle")) });
         }
     }
     None
+}
+
+/// Pictures of people that WhatsApp keeps on its own servers. Windows fetches them for its banner in the same way.
+fn hosted(src: &str) -> bool {
+    let host = src.strip_prefix("https://").and_then(|s| s.split(['/', '?', '#']).next()).unwrap_or("");
+    host.ends_with(".whatsapp.net") && host.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+}
+
+/// How to answer a message right from its notification.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reply {
+    /// The name of the field for the text.
+    pub field: String,
+    /// What the button that sends it says to the program.
+    pub args: String,
+    /// What a click on the message says to it.
+    pub open: String,
+}
+/// Only where it is beyond doubt: one field for text, and one button that belongs to it.
+pub fn reply(xml: &str) -> Option<Reply> {
+    let toast = tags(xml, "<toast").next()?;
+    let mut fields = tags(xml, "<input").filter(|t| attr(t, "type").is_some_and(|k| k.eq_ignore_ascii_case("text")));
+    let field = attr(fields.next()?, "id").filter(|f| !f.is_empty())?;
+    let mut sends = tags(xml, "<action").filter(|t| attr(t, "hint-inputId").as_ref() == Some(&field));
+    let args = attr(sends.next()?, "arguments").filter(|a| !a.is_empty())?;
+    let sure = fields.next().is_none() && sends.next().is_none();
+    sure.then(|| Reply { field, args, open: attr(toast, "launch").unwrap_or_default() })
+}
+/// What is written in each tag of that name.
+fn tags<'a>(xml: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
+    xml.match_indices(name).filter_map(move |(i, _)| {
+        let rest = &xml[i + name.len()..];
+        rest.starts_with(char::is_whitespace).then(|| end_of_tag(rest).map(|e| &rest[..e]))?
+    })
 }
 
 /// Where a click on it leads, if that is an address anybody can open. Everything else in `launch` is
@@ -163,6 +198,29 @@ mod tests {
         assert_eq!(face(r#"<toast><image placement="hero" src="C:\a.png"/><image placement="appLogoOverride" hint-crop="circle" src="C:\b &amp; c.png"/></toast>"#), f(r"C:\b & c.png", true));
         assert_eq!(face("<image src='file:///C%3A%5CTemp%5Cz%C4%85b.png' placement = 'appLogoOverride'/>"), f(r"C:\Temp\ząb.png", false));
         assert_eq!(face(r#"<image id="1" placement="appLogoOverride" src="C:\Temp/x"/>"#), f(r"C:\Temp\x", false));
+    }
+    #[test]
+    fn finds_how_to_answer() {
+        let toast = |actions: &str| format!(r#"<?xml version="1.0"?><toast launch="action=open&amp;key=1"><visual/><actions>{actions}</actions></toast>"#);
+        let (field, send) = (r#"<input id="box" type="text" placeHolderContent="a > b"/>"#, r#"<action content="Send" arguments="action=reply&amp;key=1" hint-inputId="box"/>"#);
+        let mute = r#"<action content="Mute" arguments="action=mute" placement="contextMenu"/>"#;
+        let r = Reply { field: "box".into(), args: "action=reply&key=1".into(), open: "action=open&key=1".into() };
+        assert_eq!(reply(&toast(&[field, send, mute].concat())), Some(r));
+        // Never a guess: what is sent cannot be taken back.
+        for x in [vec![], vec![field], vec![send], vec![field, mute], vec![field, field, send], vec![field, send, send]] {
+            assert_eq!(reply(&toast(&x.concat())), None, "{x:?}");
+        }
+        for x in ["", "<toast", "<input", "<toast><input id='box' type='text'/><action hint-inputId='box'/></toast>"] {
+            assert_eq!(reply(x), None, "{x}");
+        }
+    }
+    #[test]
+    fn pictures_from_whatsapp_only() {
+        let f = |src: &str| face(&format!(r#"<image src="{src}" placement="appLogoOverride" hint-crop="circle"/>"#)).map(|f| f.path);
+        assert_eq!(f("https://media-1.cdn.whatsapp.net/a.jpg?b=1&amp;c=2").as_deref(), Some("https://media-1.cdn.whatsapp.net/a.jpg?b=1&c=2"));
+        for x in ["http://media.whatsapp.net/a.jpg", "https://whatsapp.net.example.com/a.jpg", "https://a@b.whatsapp.net/a.jpg", "https://example.com/.whatsapp.net"] {
+            assert_eq!(f(x), None, "{x}");
+        }
     }
     #[test]
     fn finds_where_a_click_leads() {

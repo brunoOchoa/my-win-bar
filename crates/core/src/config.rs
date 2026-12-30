@@ -55,6 +55,7 @@ choice!(
     Theme { Liquid, Dark, Black, Light }
 );
 choice!(MotionStyle { Springy, Calm });
+choice!(WindowPlay { Drop, Wave, Splash, Hop, Off });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
@@ -105,6 +106,10 @@ pub enum Island {
     Disk,
     Network,
     Ai,
+    /// Who has written on WhatsApp.
+    Chats,
+    /// The same for Teams.
+    Teams,
     Github,
     ScreenTime,
     Wallpaper,
@@ -123,6 +128,8 @@ impl Island {
         Island::Disk,
         Island::Network,
         Island::Ai,
+        Island::Chats,
+        Island::Teams,
         Island::Github,
         Island::ScreenTime,
         Island::Wallpaper,
@@ -182,6 +189,8 @@ pub struct Look {
     pub font: String,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
+    /// What the bar plays above the icon of a window that opens, closes, or is minimised.
+    pub windows: WindowPlay,
     pub marquee: bool,
     pub album_colour: bool,
 }
@@ -280,6 +289,14 @@ pub struct Alerts {
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
     pub muted: Vec<String>,
+    /// Answers to a message that need no typing.
+    pub phrases: Vec<String>,
+    /// Messages of WhatsApp can be read and answered here.
+    pub whatsapp: bool,
+    /// Those of Teams too. It hands them to nobody, so this reads the window it shows them in.
+    pub teams: bool,
+    /// That window stays out of sight while we show the message.
+    pub teams_alone: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -351,6 +368,7 @@ impl Default for Look {
             accent: crate::color::AMBER.hex(),
             font: String::new(),
             style: MotionStyle::Springy,
+            windows: WindowPlay::Drop,
             speed: MotionSpeed::Normal,
             marquee: true,
             album_colour: true,
@@ -424,7 +442,21 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, claude: Agents::Off, claude_opens: true, shots: true, muted: vec![] }
+        Self {
+            do_not_disturb: false,
+            in_pill: true,
+            codes: true,
+            seconds: 6,
+            agents: Agents::Off,
+            claude: Agents::Off,
+            claude_opens: true,
+            shots: true,
+            muted: vec![],
+            phrases: vec!["👍".into(), "Ok!".into()],
+            whatsapp: true,
+            teams: false,
+            teams_alone: true,
+        }
     }
 }
 impl Default for Games {

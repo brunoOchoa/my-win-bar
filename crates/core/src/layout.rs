@@ -112,9 +112,55 @@ pub fn input_bounds(boxes: &[(i32, i32, i32, i32, i32)], w: i32, h: i32) -> (i32
     }
 }
 
+/// Which of these windows can be seen through the glass, the topmost first. `true` for one that hides what is below it.
+pub fn seen_through(glass: &[Rect], windows: &[(Rect, bool)]) -> Vec<bool> {
+    let mut open: Vec<Rect> = glass.iter().copied().filter(|g| g.w > 0.0 && g.h > 0.0).collect();
+    windows
+        .iter()
+        .map(|&(r, solid)| {
+            let meets = |o: &Rect| r.x < o.right() && r.right() > o.x && r.y < o.bottom() && r.bottom() > o.y;
+            let seen = open.iter().any(meets);
+            // In a heap of small windows it is not worth the trouble any more.
+            if seen && solid && open.len() < 64 {
+                open = open
+                    .iter()
+                    .flat_map(|o| {
+                        if !meets(o) {
+                            return vec![*o];
+                        }
+                        let (top, bottom) = (r.y.max(o.y), r.bottom().min(o.bottom()));
+                        let around = [
+                            rect(o.x, o.y, o.w, r.y - o.y),
+                            rect(o.x, r.bottom(), o.w, o.bottom() - r.bottom()),
+                            rect(o.x, top, r.x - o.x, bottom - top),
+                            rect(r.right(), top, o.right() - r.right(), bottom - top),
+                        ];
+                        around.into_iter().filter(|p| p.w > 0.0 && p.h > 0.0).collect()
+                    })
+                    .collect();
+            }
+            seen
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn what_is_hidden_is_not_seen_through_the_glass() {
+        let glass = [rect(100.0, 100.0, 200.0, 50.0), rect(400.0, 100.0, 100.0, 300.0)];
+        let (all, desk) = (rect(0.0, 0.0, 1000.0, 1000.0), (rect(0.0, 0.0, 1000.0, 1000.0), true));
+        assert_eq!(seen_through(&glass, &[(all, true), desk]), [true, false]);
+        assert_eq!(seen_through(&glass, &[(all, false), desk]), [true, true]);
+        // Two halves hide what is below as one whole does, but not with a gap between them.
+        let half = |x: f32| (rect(x, 0.0, 450.0, 1000.0), true);
+        assert_eq!(seen_through(&glass, &[half(0.0), half(450.0), desk]), [true, true, false]);
+        assert_eq!(seen_through(&glass, &[half(0.0), half(460.0), desk]), [true, true, true]);
+        // Elsewhere, and nothing to look through.
+        assert_eq!(seen_through(&glass, &[(rect(600.0, 0.0, 50.0, 50.0), true), desk]), [false, true]);
+        assert_eq!(seen_through(&[], &[desk]), [false]);
+    }
     #[test]
     fn a_dropped_window_stays_on_its_screen() {
         let work = rect(-1920.0, 360.0, 1920.0, 1040.0);

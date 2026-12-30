@@ -1,0 +1,41 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>WhatsApp na barra</title>
+<style>
+*{box-sizing:border-box;margin:0}
+body{font:13px Inter,"Segoe UI Variable Text","Segoe UI",sans-serif;color:#fff;background:#1a0b2c}
+.folha{width:1500px;padding:48px 56px 56px;background:radial-gradient(60% 90% at 85% 100%,#c23a6e 0,#0000 62%),radial-gradient(55% 80% at 12% 90%,#4a1fb0 0,#0000 66%),#1a0b2c}
+h1{font-size:30px;font-weight:600;margin-bottom:6px}.sub{color:#cfc8e2;font-size:15px;margin-bottom:30px}
+h2{font-size:17px;font-weight:600;margin-bottom:4px}.ex{font-size:14px;color:#cfc8e2;line-height:1.45;height:62px}
+.tres{display:grid;grid-template-columns:1fr 1fr 1fr;gap:42px}
+.v{background:#170d1fb8;border:1px solid #ffffff3a}
+.pn{border-radius:36px;padding:18px}
+.h{display:flex;align-items:center;height:32px;font-size:15px;font-weight:600;gap:9px}
+.dim{color:#dfe3ea99;font-weight:400;font-size:12px}.fim{margin-left:auto}
+.ct{border-radius:22px;background:#ffffff14;border:1px solid #ffffff1f;padding:12px 14px;margin-top:8px}
+.r{display:flex;align-items:center;gap:10px}
+.f{width:36px;height:36px;border-radius:18px;display:grid;place-items:center;font-weight:600;flex:none}
+.m{flex:1;min-width:0}.m b{font-weight:600}.m p{color:#dfe3eac0;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.n{min-width:18px;height:18px;border-radius:9px;background:#5fd896;color:#0c2417;font-size:11px;font-weight:700;display:grid;place-items:center;padding:0 5px}
+.bt{height:28px;border-radius:14px;background:#ffffff1f;border:1px solid #ffffff1f;padding:0 12px;display:inline-flex;align-items:center;font-size:12px;font-weight:600}
+.cp{flex:1;height:36px;border-radius:18px;background:#ffffff14;border:1px solid #ffffff2b;padding:0 14px;display:flex;align-items:center;color:#dfe3ea80}
+.cp.on{border-color:#7aa2f7;color:#fff}.cp.on:after{content:"";width:1.5px;height:16px;background:#7aa2f7;margin-left:1px}
+.ev{width:36px;height:36px;border-radius:18px;background:#7aa2f7;display:grid;place-items:center;flex:none}
+.b{max-width:82%;border-radius:18px;padding:8px 13px;line-height:1.4;background:#ffffff1c;margin-top:6px;width:fit-content}
+.b.eu{margin-left:auto;background:#7aa2f7;color:#0d1730}
+.barra{display:flex;gap:8px;justify-content:center;margin-top:44px;zoom:1.12}
+.p{height:40px;border-radius:20px;display:flex;align-items:center;gap:10px;padding:0 15px;font-weight:600}.p s{width:22px;height:22px;border-radius:6px}
+</style><body><script>
+const w=(t=20)=>`<svg width="${t}" height="${t}" viewBox="0 0 20 20" fill="none" stroke="#5fd896" stroke-width="1.7" stroke-linejoin="round"><path d="M10 2.6a7.4 7.4 0 0 0-6.4 11.1L2.7 17.3l3.7-.9A7.4 7.4 0 1 0 10 2.6z"/><path d="M6.8 8.6h6.4M6.8 11.4h4" stroke-linecap="round"/></svg>`
+const env='<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#0d1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3.4M4 7.2l4-4 4 4"/></svg>'
+const f=(l,c)=>`<div class="f" style="background:${c}">${l}</div>`
+const li=(l,c,n,t,h,q)=>`<div class="ct r">${f(l,c)}<div class="m"><b>${n}</b><p>${t}</p></div><div style="display:grid;justify-items:end;gap:4px"><span class="dim">${h}</span>${q?`<span class="n">${q}</span>`:'<span style="height:18px"></span>'}</div></div>`
+const rap=['Ok!','Já te ligo','Te respondo depois'].map(t=>`<span class="bt">${t}</span>`).join('')
+const rows=[
+['1. Chega uma mensagem','O cartão sai da barra como gota, sem pegar o teclado. Dá para responder ali mesmo.',
+`<div class="pn v"><div class="r">${f('M','#8a5bd6')}<div class="m"><b>Marina</b> <span class="dim">agora</span><p>Consegue me mandar o orçamento hoje?</p></div>${w()}</div><div class="r" style="margin-top:12px;gap:6px">${rap}</div><div class="r" style="margin-top:8px"><div class="cp">Responder</div></div></div>`],
+['2. A lista, com um clique na barra','As conversas com mensagem nova, juntas por pessoa ou grupo. O X tira da lista.',
+`<div class="pn v"><div class="h">${w(18)}WhatsApp<span class="bt fim">Abrir o app</span></div>${li('M','#8a5bd6','Marina','Consegue me mandar o orçamento hoje?','agora',2)}${li('F','#c9743a','Família','Pai: chego às oito','14:02',5)}${li('R','#2f8f83','Rafael','Foto','13:40',1)}</div>`],
+['3. A conversa','O que chegou desde que a barra abriu e o que você respondeu por ela. O histórico fica no WhatsApp.',
+`<div class="pn v"><div class="h">${f('M','#8a5bd6').replace('class="f"','class="f" data-p').replace('style="','style="zoom:.72;')}Marina<span class="bt fim">Abrir conversa</span></div><div class="ct"><div class="b" style="margin-top:0">Oi! Tudo certo por aí?</div><div class="b">Consegue me mandar o orçamento hoje?</div><div class="b eu">Consigo, mando até as cinco</div><div class="dim" style="text-align:right;margin-top:4px">entregue ao WhatsApp</div></div><div class="r" style="margin-top:10px"><div class="cp on">Quer que eu inclua a instalação?</div><div class="ev">${env}</div></div></div>`]]
+document.body.innerHTML=`<div class="folha"><h1>WhatsApp na barra</h1><div class="sub">Ver e responder sem trocar de janela. Nomes e mensagens inventados.</div><div class="tres">${rows.map(([a,b,c])=>`<div><h2>${a}</h2><p class="ex">${b}</p>${c}</div>`).join('')}</div>
+<div class="barra"><div class="p v">${['#7aa2ff','#5b5fc7','#e0523f','#1f7fd1','#25b45a','#d97757'].map(c=>`<s style="background:${c}"></s>`).join('')}</div><div class="p v">Qua 30 <span>14:06</span></div><div class="p v">${w()}<span>Marina</span><span style="font-weight:400;opacity:.75">Consegue me mandar o orç…</span><span class="n">8</span></div><div class="p v">42% <span style="font-weight:400;opacity:.7">6,7 GB</span></div></div></div>`
+</script>

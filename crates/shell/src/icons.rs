@@ -24,6 +24,9 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
         return image::load(p, 280).ok();
     }
     if let Some(p) = key.strip_prefix(FACE) {
+        if p.starts_with("https://") {
+            return image::decode(&mybar_platform::web::fetch(p, 2 << 20, |_| {}).ok()?, 128).ok();
+        }
         return image::load(p, 128).ok();
     }
     if key.starts_with("tray:") || key.is_empty() {

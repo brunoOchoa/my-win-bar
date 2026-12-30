@@ -158,6 +158,65 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.apps.push(os::apps::App { id: "Claude".into(), name: "Claude".into(), ..Default::default() });
             What::Widget(Island::Ai)
         }
+        "part-teams" | "part-teams-none" | "teams" | "chat-late" | "teams-card" | "teams-card-late" => {
+            use mybar_core::presence::{Presence, Sign};
+            let app = os::apps::TEAMS;
+            let note = |id, who: &str, text: &str, ago: i64| os::notify::Note {
+                id: TEAMS_NOTES + id,
+                app: "Microsoft Teams".into(),
+                aumid: app.into(),
+                title: who.into(),
+                body: text.into(),
+                at: os::util::now() - ago,
+                face: None,
+                link: None,
+                reply: Some(mybar_core::toast::Reply { field: String::new(), args: format!("19:{who}@unq.gbl.spaces"), open: String::new() }),
+            };
+            st.teams = Some(Sign::Is(Presence::Available));
+            st.cfg.alerts.phrases = ["Ok!", "I will call you", "I will answer later"].map(String::from).to_vec();
+            let (a, b) = (note(1, "Tomek", "Is the plan of the pier ready?", 900), note(2, "Marina Alves", "Can you join us at nine?", 60));
+            if name != "part-teams-none" {
+                st.hear(&a);
+                st.hear(&b);
+                st.teams_new = vec![a, b.clone()];
+            }
+            if !name.ends_with("late") {
+                st.teams_live = Some(b.talk().into());
+            }
+            match name {
+                "teams" => What::Widget(Island::Teams),
+                "chat-late" => {
+                    st.chat = Some(b);
+                    What::Chat
+                }
+                n if n.starts_with("teams-card") => What::Note(st.stack.put(b, Instant::now() + Duration::from_secs(60)), true),
+                _ => What::Island(Island::Teams),
+            }
+        }
+        "chats" | "chats-none" => {
+            if name == "chats" {
+                talks(st);
+            }
+            What::Widget(Island::Chats)
+        }
+        "chat" | "chat-card" => {
+            let mut n = st.notes[0].clone();
+            n.reply = Some(mybar_core::toast::Reply { field: "a".into(), args: "b".into(), open: String::new() });
+            (n.id, n.title, n.body) = (7, "Marina".into(), "Can you send me the quote today?".into());
+            st.cfg.alerts.phrases = ["Ok!", "I will call you", "I will answer later"].map(String::from).to_vec();
+            if name == "chat-card" {
+                What::Note(st.stack.put(n, Instant::now() + Duration::from_secs(60)), true)
+            } else {
+                st.hear(&os::notify::Note { id: 6, body: "Hi! Is everything all right over there?".into(), ..n.clone() });
+                st.hear(&n);
+                st.say_mine(&n, "I can, you will have it by five");
+                st.said.last_mut().unwrap().mine = Some(Sent::Passed);
+                st.chat = Some(n);
+                st.field = Some(Field::Reply);
+                st.drafts.insert(Field::Reply, mybar_core::edit::TextBox::new("Shall I include the installation?"));
+                What::Chat
+            }
+        }
         "freed" => {
             st.freed = Some(Ok(1_900_000_000));
             What::Widget(Island::Memory)
@@ -426,6 +485,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Quick(Quick::Main)
         }
+        "part-chats" | "part-chats-none" | "part-chats-read" => {
+            if name != "part-chats-none" {
+                talks(st);
+            }
+            if name == "part-chats-read" {
+                st.notes.clear();
+            }
+            What::Island(Island::Chats)
+        }
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
@@ -647,14 +715,18 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         p.clip(rect(0.0, 0.0, 0.0, 0.0));
         let mut ui = Ui::new(p, st, ctx);
         views::draw(&mut ui, w);
+        let (ring, clear) = (ui.out.ring, ui.clear());
         let (high, low): (Vec<_>, Vec<_>) = ui.out.pieces.into_iter().partition(|p| p.over);
         p.unclip();
+        if let Some((r, q)) = ring.filter(|_| clear) {
+            p.fill(r, q, st.pal.chosen());
+        }
         crate::ui::grounds(&mut Ui::new(p, st, ctx), &low);
         let mut ui = Ui::new(p, st, ctx);
         views::draw(&mut ui, w);
         out = ui.out;
         crate::ui::grounds(&mut Ui::new(p, st, ctx), &high);
-        if let Some((r, q)) = out.ring {
+        if let Some((r, q)) = out.ring.filter(|_| !clear) {
             p.stroke(r, q, 2.0, st.pal.accent);
         }
         if let Some(d) = &out.drops {
@@ -691,8 +763,11 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
                 p.clip(rect(0.0, 0.0, 0.0, 0.0));
                 let mut ui = Ui::new(p, st, ctx);
                 views::body(&mut ui, w);
-                let grounds = ui.out.pieces;
+                let (ring, grounds) = (ui.out.ring, ui.out.pieces);
                 p.unclip();
+                if let Some((r, q)) = ring.filter(|_| clear) {
+                    p.fill(r, q, st.pal.chosen());
+                }
                 grounds.iter().filter(|i| i.under).for_each(|i| piece(p, i));
                 let mut ui = Ui::new(p, st, ctx);
                 views::body(&mut ui, w);
@@ -701,7 +776,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
                     p.fill(r, q, st.pal.accent.alpha(0.24));
                 }
                 o.pieces.iter().filter(|i| !i.under).for_each(|i| piece(p, i));
-                if let Some((r, q)) = o.ring {
+                if let Some((r, q)) = o.ring.filter(|_| !clear) {
                     p.stroke(r, q, 2.0, st.pal.accent);
                 }
                 if let Some(c) = o.caret {
@@ -749,6 +824,24 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
     Ok((pw, ph, px))
 }
 
+/// Some people who have written.
+fn talks(st: &mut State) {
+    let one = st.notes[0].clone();
+    let reply = Some(mybar_core::toast::Reply { field: "a".into(), args: "b".into(), open: String::new() });
+    let mut said = |id, who: &str, text: &str, ago: i64, waits: bool| {
+        let n = os::notify::Note { id, title: who.into(), body: text.into(), at: os::util::now() - ago, reply: reply.clone(), ..one.clone() };
+        st.hear(&n);
+        if waits {
+            st.notes.push(n);
+        } else {
+            st.say_mine(&n, "See you there");
+        }
+    };
+    said(21, "Tomek", "The boat leaves at nine", 7300, false);
+    said(22, "Harbour walk", "Ola: I have the tickets for everybody, see you at the gate", 1500, true);
+    said(23, "Marina", "Good morning!", 130, true);
+    said(24, "Marina", "Can you send me the quote today?", 100, true);
+}
 /// A made-up day, so that every view has something to show.
 fn demo(skin: Skin, wall: Option<&str>, accent: Option<Color>) -> State {
     let dark = skin != Skin::Light;
@@ -903,6 +996,7 @@ fn demo(skin: Skin, wall: Option<&str>, accent: Option<Color>) -> State {
         at: utc - ago,
         face: None,
         link: None,
+        reply: None,
     };
     st.notes = vec![
         note(1, "Mail", "MSEdge", "Olek Kowal", "Are we still on for tomorrow? I can bring the prints.", 240),

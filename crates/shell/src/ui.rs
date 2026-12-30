@@ -37,6 +37,7 @@ pub mod g {
     pub const NEXT: char = '\u{F8AD}';
     pub const PREV: char = '\u{F8AC}';
     pub const BELL: char = '\u{EA8F}';
+    pub const CHAT: char = '\u{E8BD}';
     pub const CALENDAR: char = '\u{E787}';
     pub const ADD: char = '\u{E710}';
     pub const DOWNLOAD: char = '\u{E896}';
@@ -95,6 +96,7 @@ pub mod g {
     pub const TEST: char = '\u{E9D9}';
     pub const BRANCH: char = '\u{E8AB}';
     pub const UPLOAD: char = '\u{E898}';
+    pub const UP: char = '\u{E74A}';
     pub const IMPORTANT: char = '\u{E783}';
     pub const CAST: char = '\u{EC15}';
     pub const PICKER: char = '\u{EF3C}';

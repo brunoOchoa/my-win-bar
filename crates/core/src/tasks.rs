@@ -1,4 +1,5 @@
 //! Which app buttons the bar shows, and matching windows to apps.
+use std::collections::{HashMap, HashSet};
 
 /// The app that is also the desktop.
 pub const EXPLORER: &str = "Microsoft.Windows.Explorer";
@@ -35,6 +36,67 @@ pub fn arrange(order: &mut Vec<String>, pins: &[String], windows: &[(isize, Stri
 /// Apps that had no window and have one now.
 pub fn opened<'a>(before: &'a [Task], now: &'a [Task]) -> impl Iterator<Item = &'a Task> {
     now.iter().filter(|t| !t.windows.is_empty() && !before.iter().any(|b| b.id == t.id && !b.windows.is_empty()))
+}
+
+/// What a window did that the bar plays above its icon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trip {
+    Opened,
+    Closed,
+    /// Minimised, and back.
+    Folded,
+    Unfolded,
+}
+/// Windows that were minimised or came back. Both lists are `(window, minimised)`. "Show desktop" does it to all, and that is nothing to play.
+pub fn folded(before: &[(isize, bool)], after: &[(isize, bool)]) -> Vec<(isize, Trip)> {
+    let turned = |(h, now): &(isize, bool)| before.iter().any(|b| b.0 == *h && b.1 != *now).then_some((*h, if *now { Trip::Folded } else { Trip::Unfolded }));
+    let out: Vec<_> = after.iter().filter_map(turned).collect();
+    if out.len() > Comings::MOST {
+        return vec![];
+    }
+    out
+}
+
+/// Which apps opened or closed a window, for the bar to show it.
+#[derive(Default)]
+pub struct Comings {
+    /// Windows that only went to another desktop. They are not opened when they come back.
+    away: HashSet<isize>,
+    /// When an app last did one of the two, in seconds.
+    last: HashMap<(String, bool), f64>,
+}
+impl Comings {
+    /// A splash screen makes way for the real window, and that is not a second opening.
+    const AGAIN: f64 = 1.5;
+    /// More at once is no person, but a change of the desktop or the end of a session.
+    const MOST: usize = 2;
+    /// Both lists are `(window, app id)`. `elsewhere`: whether a window that is gone is only out of sight.
+    pub fn between(&mut self, before: &[(isize, String)], after: &[(isize, String)], elsewhere: impl Fn(isize) -> bool, now: f64) -> Vec<(String, Trip)> {
+        let lacks = |list: &[(isize, String)], h: isize| !list.iter().any(|w| w.0 == h);
+        let mut out: Vec<(String, bool)> = vec![];
+        for (h, id) in before.iter().filter(|w| lacks(after, w.0)) {
+            if elsewhere(*h) {
+                self.away.insert(*h);
+            } else {
+                out.push((id.clone(), false));
+            }
+        }
+        for (h, id) in after.iter().filter(|w| lacks(before, w.0)) {
+            if !self.away.remove(h) {
+                out.push((id.clone(), true));
+            }
+        }
+        self.last.retain(|_, t| now - *t < Self::AGAIN);
+        if out.len() > Self::MOST {
+            return vec![];
+        }
+        // Closing right after opening is the splash screen; closing for real may be quick, but not that quick.
+        out.retain(|(id, on)| !self.last.contains_key(&(id.clone(), true)) && (*on || !self.last.contains_key(&(id.clone(), false))));
+        for e in &out {
+            self.last.insert(e.clone(), now);
+        }
+        out.into_iter().map(|(id, on)| (id, if on { Trip::Opened } else { Trip::Closed })).collect()
+    }
 }
 
 /// The window of an app to bring forward when one of its messages is clicked: the one in use, or else the
@@ -297,5 +359,28 @@ mod tests {
         assert_eq!(match_app("", r"C:\L\Discord\app-1.0\Tool.exe", &apps), None);
         assert_eq!(match_app("Unknown", r"C:\L\tool.exe", &apps), None);
         assert_eq!(match_app("", "", &[("a", "")]), None);
+    }
+
+    #[test]
+    fn a_window_is_folded_but_not_all_of_them() {
+        assert_eq!(folded(&[(1, false), (2, true), (3, false)], &[(1, true), (2, false), (3, false), (4, true)]), [(1, Trip::Folded), (2, Trip::Unfolded)]);
+        assert_eq!(folded(&[(1, false), (2, false), (3, false)], &[(1, true), (2, true), (3, true)]), []);
+    }
+    #[test]
+    fn a_window_is_opened_and_closed_once() {
+        let w = |v: &[(isize, &str)]| v.iter().map(|(h, id)| (*h, id.to_string())).collect::<Vec<_>>();
+        let (none, one, two) = (w(&[]), w(&[(1, "a")]), w(&[(2, "a")]));
+        let mut c = Comings::default();
+        let e = |on| vec![("a".to_string(), if on { Trip::Opened } else { Trip::Closed })];
+        assert_eq!(c.between(&none, &one, |_| false, 0.0), e(true));
+        // The splash screen gives way to the program.
+        assert_eq!(c.between(&one, &none, |_| false, 0.5), []);
+        assert_eq!(c.between(&none, &two, |_| false, 0.9), []);
+        assert_eq!(c.between(&two, &none, |_| false, 5.0), e(false));
+        // To another desktop and back.
+        assert_eq!(c.between(&two, &none, |_| true, 9.0), []);
+        assert_eq!(c.between(&none, &two, |_| false, 10.0), []);
+        // All at once is nobody opening something.
+        assert_eq!(c.between(&none, &w(&[(5, "x"), (6, "y"), (7, "z")]), |_| false, 20.0), []);
     }
 }

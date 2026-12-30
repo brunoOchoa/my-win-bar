@@ -68,6 +68,28 @@ teste nos três monitores. Falta ver em uso com janelas do usuário. Imagens apr
 de verdade: disponível, ocupado (numa foto) e o sininho. Falta ver ausente, não perturbe e offline.
 **Capa do Stremio.** Feito: o cartaz vem do catálogo público do Stremio, pelo nome exato. Falta ver com um filme.
 
+**WhatsApp na barra.** Prontos o cartão com resposta, a conversa e as respostas prontas nos Ajustes. Desenho em `design/whatsapp`.
+Caminho: o aviso do WhatsApp traz um campo de resposta (`quickReply` e `quickReplyInputBoxId` em `WhatsApp.Root.dll`, versão 2.2649). A resposta
+voltaria pelo receptor de avisos dele (`INotificationActivationCallback`, classe `bebd6a5e-1b14-4a57-a195-c772d28b6d15`), como o Windows faz.
+Prova feita com um aviso de verdade: `<input id="quickReplyInputBoxId" type="text">` e o botão com `hint-inputId` igual; os `arguments` desse botão e o
+texto vão em `Activate(aumid, arguments, [campo, texto])`. O WhatsApp aceitou (`S_OK`), tirou o aviso, e a mensagem chegou.
+O aviso some logo que a mensagem é lida: guarde os `arguments` quando ele chega. A foto é um endereço na internet, não um arquivo. Há também ações de
+silenciar a conversa (`placement="contextMenu"`). Tudo isso depende de os avisos do WhatsApp estarem ligados no Windows.
+Nada de bibliotecas não oficiais (Baileys, whatsmeow):
+contrariam os termos e arriscam a conta. Nunca envie uma mensagem em teste sem o sim do usuário para aquela mensagem.
+A parte na barra e a lista também estão prontas. Falta: saber se dá para responder de novo com os mesmos `arguments`, com o aviso já sumido ou com o
+WhatsApp fechado.
+A faixa do próprio Windows aparece junto. Só a tela de Ajustes do Windows a desliga na hora; mudar `ShowBanner` no registro não teve efeito.
+
+**Teams na barra.** Feito: ler, responder, esconder o aviso dele, a parte na barra, o cartão, a lista e a página Mensagens nos Ajustes. Uma resposta de
+verdade chegou na prova, antes de tudo ir para a barra. Medido: parada, 0 ms em 60 s; ler um aviso de verdade, de 25 a 30 ms, umas onze vezes em 5 s.
+Na barra do dono do projeto o esconder está **desligado** (`teams_alone = false`) desde que um aviso ficou escondido por 20 s; o defeito foi corrigido, com teste.
+Falta ver no uso: mensagem real no produto pronto, uma chamada com o aviso escondido, e se escrever um espaço no campo segura o aviso aberto.
+Se os avisos do Teams sumirem, `myBar.exe --restore` os devolve.
+
+**Animação das janelas até a barra.** Feito: minimizar e restaurar vão ao ícone do app e voltam dele, medido com uma janela de teste nos três monitores.
+Ao abrir e fechar, o dono do projeto escolheu só uma gota curta do ícone, sem mexer na janela; depois pediu estilos à escolha (Gota, Onda, Respingo, Pulo): feitos e filmados. Maximizar fica como está.
+
 ## Depois
 1. ~~Visual Fumê: cores, tamanhos menores, bordas mais redondas.~~ Feito. As cores estão em `Palette::new` (`crates/shapes/src/color.rs`), os cantos em
    `views::radius` e as medidas da barra no começo de `views/bar.rs`. Ficou de fora a fonte do protótipo (`design/prototipo/fonts`).
@@ -76,7 +98,7 @@ de verdade: disponível, ocupado (numa foto) e o sininho. Falta ver ausente, nã
 3. Capa da música e faixa de luz do tema. (A pilha de avisos está pronta: `core::stack`, `Stack` em `state.rs` e `pile` em `overlay.rs`. O Alt+Tab em
    carrossel também: `views/switcher.rs` e `crates/compose/src/reel.rs`. Temas: `Skin` em `crates/shapes/src/color.rs`. Os filtros da busca estão prontos: `Scope` em `core::search`, `Bud` em `goo`, `Buds` em `compose`.)
 4. Navegador de arquivos com bandeja.
-5. Respostas rápidas do Teams e do WhatsApp. Ainda não se sabe se dá para responder pelos avisos do Windows; é o primeiro ponto a investigar.
+5. ~~Respostas rápidas do Teams e do WhatsApp.~~ Feito.
 6. Integração com o Claude Code, pedida pelo dono do projeto: além dos limites, avisos das sessões, interações e visualizações.
    Prontos: os limites (`usage::claude` e `claude_app`; a linha de status só roda no Claude Code do terminal) e os **avisos das sessões** na pilha
    (`core::claude`, `claude_hook` e `claude_told` em `install.rs`, `session` em `app.rs`), ligados em Ajustes > Avisos > Claude Code.
@@ -85,3 +107,10 @@ de verdade: disponível, ocupado (numa foto) e o sininho. Falta ver ausente, nã
    sessão. Os limites mostram o quanto já foi usado. Faltam: responder perguntas pela barra e conferir o pedido em uma sessão de terminal
    (lá o hook espera só 45 s, porque não se sabe se a pergunta aparece enquanto ele espera).
 7. Nome próprio, ícone e atualizações pelo nosso repositório.
+
+## Vidro que deforma (30 de dezembro de 2026)
+- [x] Beira que entorta e ondas leves no tema Líquido, na barra e nos painéis, também na gota e ao arrastar (`goo/src/lens.rs`, `compose/src/bend.rs`).
+- [x] Consumo com o fundo em movimento: não subiu em relação ao vidro anterior; a memória subiu uns 9 MB.
+- [x] A primeira versão derrubava quadros com 3 monitores e muitas janelas. Trocada por faixas: em quadros, empatou com o vidro anterior
+  (6,6 contra 7,0 ms ao abrir painéis); o `dwm` ainda usa mais processador (50% contra 36% de uma linha, com movimento bem atrás da barra).
+- [ ] Medir num notebook fraco e com bateria.
