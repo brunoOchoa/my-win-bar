@@ -149,6 +149,9 @@ O programa se chama **myBar** (`myBar.exe`; caixas `mybar-*`). "Smooth" só fica
 - Com `MYBAR_TEST` só se arrumam janelas com `mybar-test` no título. Teste assim, nunca com as janelas de quem está usando o PC.
 - Ferramentas de captura de tela não contam como tela cheia (`fullscreen`), senão a barra sai durante o print.
 
+## Ícones dos apps
+- Clicar no ícone de um app com várias janelas abre as miniaturas para escolher (`Act::App` em `acts.rs`); Win+número passa para a próxima.
+
 ## Para onde as janelas vão ao minimizar
 - O Windows pergunta onde fica o botão da janela (`HSHELL_GETMINRECT`), e quem responde é `platform/src/aim.rs`, numa linha própria: ele espera pouco e,
   sem resposta, manda a janela para o alto da tela. A resposta são quatro números de 16 bits, não o `RECT` da documentação. Essa linha também ouve o resto
