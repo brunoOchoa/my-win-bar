@@ -173,7 +173,8 @@ pub struct General {
     pub clock: Clock,
     pub week_starts_monday: bool,
     pub welcomed: bool,
-    /// Ask GitHub for new versions.
+    /// Ask GitHub for new versions. Up to 1.0.0 it was called `updates`, and that was off without anybody having chosen so.
+    #[serde(rename = "new_versions")]
     pub updates: bool,
 }
 
@@ -354,8 +355,7 @@ impl Default for General {
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,
-            // They would bring back the Smooth this is made from. On again once `release::REPO` is ours.
-            updates: false,
+            updates: true,
         }
     }
 }
@@ -560,6 +560,14 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 1.0.0 wrote `updates = false` for everybody. Who switches it off now stays without.
+    #[test]
+    fn everybody_hears_of_new_versions_until_they_say_no() {
+        let mut c = Config::parse("[general]\nupdates = false\nname = \"x\"");
+        assert!(c.general.updates && c.general.name == "x");
+        c.general.updates = false;
+        assert!(!Config::parse(&toml::to_string_pretty(&c).unwrap()).general.updates);
+    }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

@@ -5,7 +5,7 @@ e os painéis saem delas como gotas de vidro.
 
 ![A barra, em duas linhas para caber aqui](docs/images/barra.webp)
 
-> **Versão 1.0.0.** Veja as [novidades e o histórico](CHANGELOG.md). Baseado no [Smooth](#origem-e-licença).
+> **Versão 1.1.0.** Veja as [novidades e o histórico](CHANGELOG.md). Baseado no [Smooth](#origem-e-licença).
 
 [O que ela faz](#o-que-ela-faz) · [Instalar](#instalar) · [Usar](#usar) · [Configurar](#configurar) · [Desenvolver](#desenvolver)
 
@@ -90,7 +90,8 @@ Precisa do Windows 11 de 64 bits. Escolha um dos três jeitos.
    conhece.
 3. Para fechar, abra **Ajustes → Sobre → Sair**. A barra do Windows volta na hora.
 
-Para atualizar, saia da barra e troque o arquivo pelo novo. As suas configurações ficam em `%LOCALAPPDATA%\myBar`.
+A barra avisa quando sai uma versão nova e só a instala se você clicar em **Atualizar agora**. Quem tem a 1.0.0 precisa sair da barra e
+trocar o arquivo à mão uma vez. As suas configurações ficam em `%LOCALAPPDATA%\myBar`.
 Os outros dois jeitos compilam o programa no seu PC.
 
 ### Com o Claude Code
@@ -137,7 +138,8 @@ A barra do Windows também volta sozinha se o programa cair. Se um dia ela não 
 
 Estes arquivos são para quem baixou o projeto e o compila.
 
-**Atualizar:** rode `git pull` na pasta e abra `usar.cmd` de novo.
+**Atualizar:** rode `git pull` na pasta e abra `usar.cmd` de novo. Se você atualizar pelo aviso da barra, rode o `git pull` também: sem ele,
+o próximo `usar.cmd` volta à versão da pasta.
 
 **Remover:** desligue *Iniciar com o Windows* e os avisos do Claude Code nas configurações, abra `fechar.cmd` e apague a pasta.
 

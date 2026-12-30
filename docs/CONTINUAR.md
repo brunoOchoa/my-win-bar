@@ -106,7 +106,7 @@ Ao abrir e fechar, o dono do projeto escolheu só uma gota curta do ícone, sem 
    Prontos também **permitir e negar** no cartão e no painel (`answer` em `app.rs`, `Question` em `platform::util`) e o **uso de contexto** de cada
    sessão. Os limites mostram o quanto já foi usado. Faltam: responder perguntas pela barra e conferir o pedido em uma sessão de terminal
    (lá o hook espera só 45 s, porque não se sabe se a pergunta aparece enquanto ele espera).
-7. Nome próprio, ícone e atualizações pelo nosso repositório.
+7. ~~Nome próprio, atualizações pelo nosso repositório.~~ Feito. Falta um ícone próprio.
 
 ## Vidro que deforma (30 de dezembro de 2026)
 - [x] Beira que entorta e ondas leves no tema Líquido, na barra e nos painéis, também na gota e ao arrastar (`goo/src/lens.rs`, `compose/src/bend.rs`).

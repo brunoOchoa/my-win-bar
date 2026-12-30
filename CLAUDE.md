@@ -1,7 +1,7 @@
 # myBar: guia do projeto
 
 Barra e painéis próprios para Windows 11, em Rust, com base no Smooth 0.6.0 (GPL 3). Responda em português do Brasil, de forma simples.
-O programa se chama **myBar** (`myBar.exe`; caixas `mybar-*`). "Smooth" só fica nos créditos, nas licenças, no histórico e em `release::REPO`. Leia `docs/DESIGN.md` antes de mexer no motor e
+O programa se chama **myBar** (`myBar.exe`; caixas `mybar-*`). "Smooth" só fica nos créditos, nas licenças e no histórico. Leia `docs/DESIGN.md` antes de mexer no motor e
 `docs/CONTINUAR.md` para saber o que vem agora.
 
 ## O que o produto deve ser
@@ -211,5 +211,7 @@ O programa se chama **myBar** (`myBar.exe`; caixas `mybar-*`). "Smooth" só fica
 - Para abrir a barra de quem usa o PC, passe pelo Explorer (`explorer.exe atalho.lnk`): o que o aplicativo Claude abre direto morre quando ele se atualiza.
 - Nada roda quando nada acontece; quem move é o compositor. Lógica sem Windows fica em `core` ou `goo`, com teste.
 - Antes de enviar: `cargo fmt --all`, `cargo clippy --workspace --all-targets` e `cargo test --workspace`.
-- As atualizações automáticas estão desligadas: `release::REPO` ainda aponta para o Smooth, e ele só aceita um arquivo `myBar.exe`, que lá não existe.
+- Aviso de versão nova: ligado para todos desde a 1.1.0 (`release::REPO` é o nosso). A barra olha 40 s depois de abrir e a cada 6 h, avisa uma vez por
+  versão e só instala com um clique (`shell/src/update.rs`). O texto do aviso é o do `CHANGELOG.md`. A opção se chama `new_versions` no arquivo.
+  Um repositório renomeado ou privado faz o aviso parar para quem já tem o programa.
 - Mantenha a licença GPL 3 e o crédito ao Smooth. Não copie código, imagens nem textos do Refract, que é pago e serviu só de inspiração.

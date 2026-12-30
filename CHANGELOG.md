@@ -3,6 +3,21 @@
 O que está embaixo de cada versão aqui vira o texto dela no GitHub. Por isso, é escrito para quem usa a barra: o que muda para a
 pessoa, em palavras simples. As versões mais novas ficam em cima.
 
+## 1.1.0
+
+30 de dezembro de 2026.
+
+### Novo
+
+- A barra avisa quando sai uma versão nova. Um clique no aviso mostra o que mudou, e **Atualizar agora** a instala. Nada é instalado sem
+  o seu clique.
+- Antes de trocar, a barra confere se o arquivo é o publicado e se ele abre no seu PC. Se a versão nova não iniciar, a anterior volta.
+- Para não receber o aviso, desligue **Procurar novas versões** em Ajustes → Sobre.
+
+### Bom saber
+
+- Quem tem a 1.0.0 precisa baixar esta versão uma vez, à mão. Daí em diante, o aviso chega sozinho.
+
 ## 1.0.0
 
 30 de dezembro de 2026. A primeira versão do myBar: uma barra para o Windows 11 no lugar da barra de tarefas, em partes separadas e arredondadas. É feita a partir do [Smooth 0.6.0](https://github.com/fursonek/smooth), de fursonek e colaboradores.
@@ -49,7 +64,7 @@ pessoa, em palavras simples. As versões mais novas ficam em cima.
 - As mensagens do Teams e o status dependem de partes do Teams sem documentação: uma atualização dele pode fazê-los parar.
 - Esconder o aviso do próprio Teams ainda não foi testado com uma chamada real. Se uma chamada não aparecer, desligue essa opção.
 - O tema Líquido ainda não foi medido em notebooks fracos. Se pesar, use outro tema.
-- A barra ainda não se atualiza sozinha. As versões novas ficam em [Releases](https://github.com/brunoOchoa/my-win-bar/releases).
+- Esta versão não avisa das próximas. As versões novas ficam em [Releases](https://github.com/brunoOchoa/my-win-bar/releases).
 
 ## Como chegamos à 1.0.0
 
