@@ -16,7 +16,7 @@ pub mod widgets;
 
 use crate::state::*;
 use crate::ui::{Ctx, Ui};
-use smooth_compose::painter::Shared;
+use mybar_compose::painter::Shared;
 
 /// Parts of the state. A view is painted again only when one of its parts changed.
 pub mod topic {
@@ -50,7 +50,7 @@ pub mod topic {
 
 /// What a surface is called, for those who cannot see it.
 pub fn title(st: &State, w: &What) -> String {
-    use smooth_core::i18n::tr;
+    use mybar_core::i18n::tr;
     match w {
         What::Home => tr("Home").into(),
         What::Media => tr("Music").into(),
@@ -64,7 +64,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Windows(id) => st.app_name(id),
         What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| x.title.clone()),
         What::Settings(_) => tr("Settings").into(),
-        What::Welcome(_) => smooth_core::APP.into(),
+        What::Welcome(_) => mybar_core::APP.into(),
         What::Switcher => tr("Switch windows").into(),
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
         What::Menu(_) => tr("Menu").into(),
@@ -75,7 +75,7 @@ pub fn title(st: &State, w: &What) -> String {
 }
 
 pub fn topics(w: &What) -> u32 {
-    use smooth_core::config::Island as I;
+    use mybar_core::config::Island as I;
     use topic::*;
     match w {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
@@ -140,7 +140,7 @@ pub fn change(old: &Key, new: &Key) -> Change {
 }
 
 pub fn key(st: &State, w: &What) -> Key {
-    use smooth_core::config::Island as I;
+    use mybar_core::config::Island as I;
     let (shell, content) = match w {
         What::Island(I::Pill) => (
             match st.pill() {
@@ -170,7 +170,7 @@ pub fn key(st: &State, w: &What) -> Key {
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Island(i) => bar::size(st, sh, ctx, *i),
-        What::Widget(smooth_core::config::Island::Ai) if st.told.is_some() => widgets::told_size(st, sh),
+        What::Widget(mybar_core::config::Island::Ai) if st.told.is_some() => widgets::told_size(st, sh),
         What::Home => home::size(st, ctx),
         What::Media => media::size(st, ctx),
         What::Start => start::size(st, ctx),
@@ -186,7 +186,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
         What::Welcome(_) => welcome::SIZE,
-        What::Note(id, _) => (smooth_core::stack::CARD.0, card_height(st, *id)),
+        What::Note(id, _) => (mybar_core::stack::CARD.0, card_height(st, *id)),
     }
 }
 
@@ -195,12 +195,12 @@ pub fn flows(a: &What, b: &What) -> bool {
     matches!((a, b), (What::Tip(a), What::Tip(b)) if swatch(a).is_some() && swatch(b).is_some())
 }
 /// A tip that names a colour shows it too.
-fn swatch(t: &str) -> Option<smooth_core::color::Color> {
-    t.starts_with('#').then(|| smooth_core::color::Color::parse(t)).flatten()
+fn swatch(t: &str) -> Option<mybar_core::color::Color> {
+    t.starts_with('#').then(|| mybar_core::color::Color::parse(t)).flatten()
 }
 
 /// The colours of a surface: glass one reads on is denser than the bar.
-pub fn palette(st: &State, w: &What) -> smooth_core::color::Palette {
+pub fn palette(st: &State, w: &What) -> mybar_core::color::Palette {
     match w {
         What::Island(_) => st.pal,
         _ => st.pal.panel(),
@@ -251,11 +251,11 @@ pub fn draw(ui: &mut Ui, w: &What) {
 }
 
 /// What the card of a session asks to be allowed.
-fn asks(st: &State, id: u32) -> Option<&smooth_core::claude::Ask> {
+fn asks(st: &State, id: u32) -> Option<&mybar_core::claude::Ask> {
     st.stack.sessions.get(&id)?.ask.as_ref()
 }
 pub fn card_height(st: &State, id: u32) -> f32 {
-    let (w, h) = smooth_core::stack::CARD;
+    let (w, h) = mybar_core::stack::CARD;
     h + asks(st, id).map_or(0.0, |a| ask_height(st, a, w - INSET * 2.0) + INSET - ASK_UP)
 }
 /// The measures of all panels: around what is in one, its title, and the name of a part of it.
@@ -300,7 +300,7 @@ fn lines(text: &str, size: f32, width: f32) -> usize {
         .sum()
 }
 /// The question that is up, what is chosen of it, and its number.
-fn question<'a>(st: &'a State, a: &'a smooth_core::claude::Ask) -> Option<(&'a smooth_core::claude::Question, &'a [usize], usize)> {
+fn question<'a>(st: &'a State, a: &'a mybar_core::claude::Ask) -> Option<(&'a mybar_core::claude::Question, &'a [usize], usize)> {
     let picks = st.picks.as_ref().filter(|p| p.key == a.key);
     let at = picks.map_or(0, |p| p.at);
     Some((a.questions.get(at)?, picks.and_then(|p| p.chosen.get(at)).map_or(&[], |c| c.as_slice()), at))
@@ -308,14 +308,14 @@ fn question<'a>(st: &'a State, a: &'a smooth_core::claude::Ask) -> Option<(&'a s
 const OPTION: f32 = 36.0;
 const QUESTION_LINE: f32 = 17.5;
 /// Its text, a line about it, and the buttons below.
-fn question_parts(q: &smooth_core::claude::Question, all: usize, at: usize, width: f32) -> (f32, f32, f32) {
+fn question_parts(q: &mybar_core::claude::Question, all: usize, at: usize, width: f32) -> (f32, f32, f32) {
     let lines = lines(&q.text, 13.0, width).clamp(1, 6);
     (lines as f32 * QUESTION_LINE, if all > 1 || q.many { 18.0 } else { 0.0 }, if q.many || at > 0 { GAP + BUTTON } else { 0.0 })
 }
 /// A question with its options. One click is an answer, unless more than one may be chosen.
-fn choose(ui: &mut Ui, mut r: smooth_core::Rect, a: &smooth_core::claude::Ask) {
+fn choose(ui: &mut Ui, mut r: mybar_core::Rect, a: &mybar_core::claude::Ask) {
     use crate::ui::{g, Kind};
-    use smooth_core::i18n::tr;
+    use mybar_core::i18n::tr;
     let (st, c) = (ui.st, ui.c);
     let Some((q, chosen, at)) = question(st, a) else { return };
     let (text, about, foot) = question_parts(q, a.questions.len(), at, r.w);
@@ -345,8 +345,8 @@ fn choose(ui: &mut Ui, mut r: smooth_core::Rect, a: &smooth_core::claude::Ask) {
         if about.is_empty() {
             ui.text(label, o, 12.5, 600, c.text);
         } else {
-            ui.text(label, smooth_core::rect(o.x, o.y + 3.0, o.w, 16.0), 12.5, 600, c.text);
-            ui.text(about, smooth_core::rect(o.x, o.y + 18.0, o.w, 14.0), 11.0, 400, c.dim);
+            ui.text(label, mybar_core::rect(o.x, o.y + 3.0, o.w, 16.0), 12.5, 600, c.text);
+            ui.text(about, mybar_core::rect(o.x, o.y + 18.0, o.w, 14.0), 11.0, 400, c.dim);
         }
     }
     if foot > 0.0 {
@@ -364,7 +364,7 @@ fn choose(ui: &mut Ui, mut r: smooth_core::Rect, a: &smooth_core::claude::Ask) {
     }
 }
 /// Without any air around it: that is for whoever shows it.
-pub fn ask_height(st: &State, a: &smooth_core::claude::Ask, width: f32) -> f32 {
+pub fn ask_height(st: &State, a: &mybar_core::claude::Ask, width: f32) -> f32 {
     if let Some((q, _, at)) = question(st, a) {
         let (text, about, foot) = question_parts(q, a.questions.len(), at, width);
         return text + about + q.options.len() as f32 * (GAP + OPTION) + foot;
@@ -372,9 +372,9 @@ pub fn ask_height(st: &State, a: &smooth_core::claude::Ask, width: f32) -> f32 {
     a.lines() as f32 * ASK_LINE + 12.0 + GAP + BUTTON
 }
 /// What a session wants to do, and yes or no. Where not all of it can be seen there is no yes: `open` shows it.
-pub fn ask(ui: &mut Ui, mut r: smooth_core::Rect, a: &smooth_core::claude::Ask, open: Act) {
+pub fn ask(ui: &mut Ui, mut r: mybar_core::Rect, a: &mybar_core::claude::Ask, open: Act) {
     use crate::ui::Kind;
-    use smooth_core::i18n::tr;
+    use mybar_core::i18n::tr;
     if !a.questions.is_empty() {
         return choose(ui, r, a);
     }
@@ -395,7 +395,7 @@ pub fn ask(ui: &mut Ui, mut r: smooth_core::Rect, a: &smooth_core::claude::Ask, 
 /// A card on the stack.
 fn note(ui: &mut Ui, id: u32, front: bool) {
     use crate::ui::g;
-    use smooth_core::{i18n::tr, rect};
+    use mybar_core::{i18n::tr, rect};
     let (st, c) = (ui.st, ui.c);
     let Some(n) = st.stack.card(id) else { return };
     let a = ui.p.area();
@@ -405,7 +405,7 @@ fn note(ui: &mut Ui, id: u32, front: bool) {
     if !front {
         return;
     }
-    let mut r = rect(a.x, a.y, a.w, smooth_core::stack::CARD.1).inset(14.0, 0.0);
+    let mut r = rect(a.x, a.y, a.w, mybar_core::stack::CARD.1).inset(14.0, 0.0);
     ui.sender(n, r.cut_left(34.0).center(34.0, 34.0));
     r.cut_left(12.0);
     let close = r.cut_right(28.0).center(28.0, 28.0);
@@ -414,15 +414,15 @@ fn note(ui: &mut Ui, id: u32, front: bool) {
     let body = wants.map_or_else(
         || n.body.replace('\n', " · "),
         |w| match w.questions.len() {
-            0 => format!("{} · {}", bar::doing(smooth_core::agents::Phase::Approval), w.tool),
-            _ => bar::doing(smooth_core::agents::Phase::Question).to_string(),
+            0 => format!("{} · {}", bar::doing(mybar_core::agents::Phase::Approval), w.tool),
+            _ => bar::doing(mybar_core::agents::Phase::Question).to_string(),
         },
     );
     ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
     ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
     ui.icon_button(close, g::CLOSE, tr("Dismiss"), Act::CardDismiss(id));
     if let Some(w) = wants {
-        let top = smooth_core::stack::CARD.1 - ASK_UP;
+        let top = mybar_core::stack::CARD.1 - ASK_UP;
         ask(ui, rect(a.x + INSET, a.y + top, a.w - INSET * 2.0, a.h - top - INSET), w, Act::CardOpen(id));
     }
 }
@@ -470,7 +470,7 @@ mod tests {
     }
     #[test]
     fn only_the_list_changes_under_the_same_chrome() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let look = mybar_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         let home = key(&st, &What::Home);
         st.tab = Tab::Todo;
@@ -480,7 +480,7 @@ mod tests {
         assert_eq!(change(&todo, &key(&st, &What::Home)), Change::InPlace);
         assert_eq!(change(&key(&st, &What::Settings(Page::General)), &key(&st, &What::Settings(Page::Look))), Change::Content);
         let clips = key(&st, &What::Clips);
-        st.sort = smooth_core::stash::Sort::Pictures;
+        st.sort = mybar_core::stash::Sort::Pictures;
         assert_eq!(change(&clips, &key(&st, &What::Clips)), Change::Content);
         assert_eq!(change(&key(&st, &What::Quick(Quick::Main)), &key(&st, &What::Quick(Quick::Wifi))), Change::Page);
         assert_eq!(change(&key(&st, &What::Welcome(0)), &key(&st, &What::Welcome(1))), Change::Page);

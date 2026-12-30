@@ -2,14 +2,14 @@
 
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::agents::Phase;
-use smooth_core::claude::Session;
-use smooth_core::color::{Color, Palette};
-use smooth_core::date::countdown;
-use smooth_core::i18n::{span, tr};
-use smooth_core::trail::{Deed, News, Part, Step, Trail};
-use smooth_core::{rect, Rect};
-use smooth_platform::util::now;
+use mybar_core::agents::Phase;
+use mybar_core::claude::Session;
+use mybar_core::color::{Color, Palette};
+use mybar_core::date::countdown;
+use mybar_core::i18n::{span, tr};
+use mybar_core::trail::{Deed, News, Part, Step, Trail};
+use mybar_core::{rect, Rect};
+use mybar_platform::util::now;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -155,7 +155,7 @@ pub fn cells(st: &State, most: usize) -> (Vec<Cell>, usize) {
     let (now, flash) = (now(), st.flash.as_ref().filter(|f| f.until > std::time::Instant::now()));
     // Its line, the thing on its list, its name, and when it was last asked for something.
     let mut all: Vec<(Line, Option<String>, String, i64, &str)> = vec![];
-    let told = st.cfg.alerts.claude != smooth_core::config::Agents::Off;
+    let told = st.cfg.alerts.claude != mybar_core::config::Agents::Off;
     for s in &st.sessions {
         let t = st.trails.get(&s.id);
         let (line, task) = if s.phase.waits() && told {

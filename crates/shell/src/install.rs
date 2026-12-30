@@ -1,11 +1,11 @@
 //! Everything written outside the data folder: starting with Windows, the installed copy, and
 //! the connection to Claude Code. All of it belongs to the current user and can be undone.
 use crate::win::{call, Call};
-use smooth_core::claude;
-use smooth_core::i18n::tr;
-use smooth_core::store::write_atomic;
-use smooth_core::APP;
-use smooth_platform::{apps, taskbar, util};
+use mybar_core::claude;
+use mybar_core::i18n::tr;
+use mybar_core::store::write_atomic;
+use mybar_core::APP;
+use mybar_platform::{apps, taskbar, util};
 use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -23,7 +23,7 @@ type Done = windows::core::Result<()>;
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Task Manager's switch for it.
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Smooth";
+const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\myBar";
 
 fn exe() -> PathBuf {
     std::env::current_exe().unwrap_or_default()
@@ -36,7 +36,7 @@ pub fn autostart() -> bool {
     let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, APP).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
     !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some()
 }
-/// What Windows runs after signing in. It knows nothing of `SMOOTH_HOME`, so that goes along.
+/// What Windows runs after signing in. It knows nothing of `MYBAR_HOME`, so that goes along.
 fn start_line(exe: &std::path::Path, home: Option<&std::path::Path>) -> String {
     match home {
         Some(h) => format!("\"{}\" --home \"{}\"", exe.display(), h.display()),
@@ -45,7 +45,7 @@ fn start_line(exe: &std::path::Path, home: Option<&std::path::Path>) -> String {
 }
 /// Only where it is not the usual folder.
 fn other_home() -> Option<PathBuf> {
-    std::env::var_os("SMOOTH_HOME").map(|_| util::data_dir())
+    std::env::var_os("MYBAR_HOME").map(|_| util::data_dir())
 }
 pub fn set_autostart(on: bool) -> Done {
     util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
@@ -61,10 +61,10 @@ fn folder(var: &str, rest: &str) -> PathBuf {
     PathBuf::from(std::env::var_os(var).unwrap_or_default()).join(rest)
 }
 fn home() -> PathBuf {
-    folder("LOCALAPPDATA", r"Programs\Smooth")
+    folder("LOCALAPPDATA", r"Programs\myBar")
 }
 fn shortcut() -> PathBuf {
-    folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Smooth.lnk")
+    folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\myBar.lnk")
 }
 
 /// Ask the running copy to leave, and wait until its file is free.
@@ -76,14 +76,14 @@ fn stop(file: &Path) -> Done {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    Err(wrong(tr("Smooth is still running")))
+    Err(wrong(tr("myBar is still running")))
 }
 
 /// Copy this program to the user's programs, with a shortcut and an entry in Installed apps.
 pub fn install() -> Done {
     // Shortcuts are written by a COM object.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
-    let (from, to) = (exe(), home().join("smooth.exe"));
+    let (from, to) = (exe(), home().join("myBar.exe"));
     if from != to {
         stop(&to)?;
         std::fs::create_dir_all(home()).map_err(wrong)?;
@@ -117,7 +117,7 @@ pub fn install() -> Done {
 
 /// After an update: *Installed apps* in Windows should show the version that is there now.
 pub fn refresh() {
-    let to = home().join("smooth.exe");
+    let to = home().join("myBar.exe");
     if exe() != to || util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_none() {
         return;
     }
@@ -129,10 +129,10 @@ pub fn refresh() {
 /// Undo all of it. Settings and lists are deleted only when the user says so.
 pub fn uninstall() -> Done {
     let ask = |text: &str, kind| unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(APP), kind | MB_SETFOREGROUND) };
-    if ask(tr("Remove Smooth from this computer?"), MB_YESNO | MB_ICONQUESTION) != IDYES {
+    if ask(tr("Remove myBar from this computer?"), MB_YESNO | MB_ICONQUESTION) != IDYES {
         return Ok(());
     }
-    let to = home().join("smooth.exe");
+    let to = home().join("myBar.exe");
     call(Call::Quit);
     std::thread::sleep(Duration::from_millis(1500));
     taskbar::restore();
@@ -147,13 +147,13 @@ pub fn uninstall() -> Done {
     crate::update::clean_beside(&to);
     util::reg_delete_tree(HKEY_CURRENT_USER, REMOVE);
     // A folder chosen by a variable may hold more than our files.
-    let ours = std::env::var_os("SMOOTH_HOME").is_none() && util::data_dir().exists();
+    let ours = std::env::var_os("MYBAR_HOME").is_none() && util::data_dir().exists();
     if ours && ask(tr("Delete your settings, notes and lists too?"), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES {
         let _ = std::fs::remove_dir_all(util::data_dir());
     } else if ours {
-        smooth_core::store::forget(&util::data_dir());
+        mybar_core::store::forget(&util::data_dir());
     }
-    ask(tr("Smooth has been removed."), MB_OK | MB_ICONINFORMATION);
+    ask(tr("myBar has been removed."), MB_OK | MB_ICONINFORMATION);
     if exe() == to {
         // A running program cannot delete itself, so a command does it a moment later:
         // this one file, and its folder if nothing else is in it.
@@ -167,11 +167,11 @@ pub fn uninstall() -> Done {
 }
 
 pub fn failed(e: &Error) {
-    if std::env::var_os("SMOOTH_TEST").is_some() {
+    if std::env::var_os("MYBAR_TEST").is_some() {
         return eprintln!("{e}");
     }
     unsafe {
-        MessageBoxW(None, &HSTRING::from(e.message()), w!("Smooth"), MB_OK | MB_ICONERROR);
+        MessageBoxW(None, &HSTRING::from(e.message()), w!("myBar"), MB_OK | MB_ICONERROR);
     }
 }
 
@@ -183,9 +183,9 @@ const FLAG: &str = "--claude-statusline";
 fn claude_settings() -> PathBuf {
     std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| folder("USERPROFILE", ".claude")).join("settings.json")
 }
-/// How the settings of Claude Code were before Smooth first changed them.
+/// How the settings of Claude Code were before myBar first changed them.
 fn before_us(settings: &Path) -> PathBuf {
-    settings.with_extension("json.before-smooth")
+    settings.with_extension("json.before-mybar")
 }
 /// The status line the user had before, which keeps working.
 fn earlier_line() -> PathBuf {
@@ -213,7 +213,7 @@ fn line_of(m: &serde_json::Map<String, serde_json::Value>) -> Option<&str> {
 }
 /// The data folder, if it is not the usual one: Claude Code has to say it when it calls.
 fn told_home() -> Option<String> {
-    std::env::var_os("SMOOTH_HOME").map(|h| h.to_string_lossy().replace('\\', "/"))
+    std::env::var_os("MYBAR_HOME").map(|h| h.to_string_lossy().replace('\\', "/"))
 }
 fn quoted(p: &str) -> String {
     if p.contains(' ') {
@@ -226,11 +226,11 @@ fn quoted(p: &str) -> String {
 fn line_for(exe: &str, home: Option<&str>) -> String {
     format!("{} {FLAG}{}", quoted(exe), home.map_or(String::new(), |h| format!(" --home {}", quoted(h))))
 }
-/// Connected, and to a copy of Smooth that is still there: whoever moves or deletes it can connect again.
+/// Connected, and to a copy of myBar that is still there: whoever moves or deletes it can connect again.
 pub fn claude_ready() -> bool {
     read_settings().is_ok_and(|m| line_of(&m).is_some_and(|l| l.contains(FLAG) && copy(l).is_none_or(|p| p.is_file() && l.ends_with(line_for("", told_home().as_deref()).trim()))))
 }
-/// Which copy of Smooth a status line runs. `None` if that is not plain to see: whoever has put a command of their own around it knows better.
+/// Which copy of myBar a status line runs. `None` if that is not plain to see: whoever has put a command of their own around it knows better.
 fn copy(line: &str) -> Option<&Path> {
     let before = line.split_once(FLAG)?.0.trim();
     let p = before.strip_prefix('"').and_then(|p| p.strip_suffix('"')).unwrap_or(before);
@@ -335,7 +335,7 @@ pub fn claude_told() {
     if let Some(s) = claude_sessions().into_iter().find(|s| s.id == n.session) {
         (n.name, n.host) = (s.name, s.host);
     }
-    if n.phase == smooth_core::agents::Phase::Done {
+    if n.phase == mybar_core::agents::Phase::Done {
         let end = crate::jobs::tail(std::path::Path::new(&n.transcript), 1 << 20);
         if let Some(q) = end.and_then(|t| claude::left(&t)) {
             n.leave(q);
@@ -435,7 +435,7 @@ fn git_bash() -> Option<PathBuf> {
 pub fn claude_line() {
     let mut json = String::new();
     let _ = std::io::stdin().read_to_string(&mut json);
-    let plan = smooth_core::usage::claude(&json, util::now());
+    let plan = mybar_core::usage::claude(&json, util::now());
     if plan.is_some() {
         let _ = write_atomic(&crate::jobs::claude_file(), json.as_bytes());
     }
@@ -453,8 +453,8 @@ pub fn claude_line() {
         }
     }
     let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
-    let ai = smooth_core::config::Config::load(&crate::app::file("config.toml")).ai;
-    let left = if ai.count == smooth_core::config::Count::Left { " left" } else { "" };
+    let ai = mybar_core::config::Config::load(&crate::app::file("config.toml")).ai;
+    let left = if ai.count == mybar_core::config::Count::Left { " left" } else { "" };
     let mut out = v.pointer("/model/display_name").and_then(|m| m.as_str()).unwrap_or("Claude").to_string();
     for w in plan.iter().flat_map(|p| &p.windows) {
         out += &format!(" · {} {:.0}%{left}", if w.length < 86400 { "5h" } else { "7d" }, ai.shown(w.used / 100.0) * 100.0);
@@ -469,21 +469,21 @@ mod tests {
 
     #[test]
     fn windows_is_told_where_the_data_is() {
-        let exe = Path::new(r"D:\a b\smooth.exe");
-        assert_eq!(start_line(exe, None), r#""D:\a b\smooth.exe""#);
-        assert_eq!(start_line(exe, Some(Path::new(r"D:\my data"))), r#""D:\a b\smooth.exe" --home "D:\my data""#);
+        let exe = Path::new(r"D:\a b\myBar.exe");
+        assert_eq!(start_line(exe, None), r#""D:\a b\myBar.exe""#);
+        assert_eq!(start_line(exe, Some(Path::new(r"D:\my data"))), r#""D:\a b\myBar.exe" --home "D:\my data""#);
     }
 
     #[test]
     fn knows_which_copy_a_status_line_runs() {
-        assert_eq!(copy(&line_for("C:/My Apps/smooth.exe", Some("D:/My data"))), Some(Path::new("C:/My Apps/smooth.exe")));
-        assert_eq!(copy("C:/Apps/smooth.exe --claude-statusline"), Some(Path::new("C:/Apps/smooth.exe")));
-        assert_eq!(copy("\"C:/My Apps/smooth.exe\" --claude-statusline"), Some(Path::new("C:/My Apps/smooth.exe")));
+        assert_eq!(copy(&line_for("C:/My Apps/myBar.exe", Some("D:/My data"))), Some(Path::new("C:/My Apps/myBar.exe")));
+        assert_eq!(copy("C:/Apps/myBar.exe --claude-statusline"), Some(Path::new("C:/Apps/myBar.exe")));
+        assert_eq!(copy("\"C:/My Apps/myBar.exe\" --claude-statusline"), Some(Path::new("C:/My Apps/myBar.exe")));
         for own in [
-            "bash -c 'C:/Apps/smooth.exe --claude-statusline | head -1'",
-            "& \"C:/Apps/smooth.exe\" --claude-statusline",
-            "C:/wrap.exe C:/Apps/smooth.exe --claude-statusline",
-            "~/smooth.exe --claude-statusline",
+            "bash -c 'C:/Apps/myBar.exe --claude-statusline | head -1'",
+            "& \"C:/Apps/myBar.exe\" --claude-statusline",
+            "C:/wrap.exe C:/Apps/myBar.exe --claude-statusline",
+            "~/myBar.exe --claude-statusline",
             "ccusage statusline",
         ] {
             assert_eq!(copy(own), None, "{own}");

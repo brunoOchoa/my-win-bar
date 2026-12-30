@@ -3,15 +3,15 @@
 use crate::state::{Field, State, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Drops, Out, Piece, Spot, Sprite, Ui};
 use crate::views;
-use smooth_compose::glass::{fade, go, scale, zoom};
-use smooth_compose::goo::{Buds, Flow};
-use smooth_compose::parts::{glide, soft_edges, soft_whole, Bead, Caret, Frame, Lens, Marquee, Thumb, Wave, Well};
-use smooth_compose::play;
-use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
-use smooth_core::color::Color;
-use smooth_core::config::Edge;
-use smooth_core::{rect, Rect};
-use smooth_motion::{Motion, Spring};
+use mybar_compose::glass::{fade, go, scale, zoom};
+use mybar_compose::goo::{Buds, Flow};
+use mybar_compose::parts::{glide, soft_edges, soft_whole, Bead, Caret, Frame, Lens, Marquee, Thumb, Wave, Well};
+use mybar_compose::play;
+use mybar_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
+use mybar_core::color::Color;
+use mybar_core::config::Edge;
+use mybar_core::{rect, Rect};
+use mybar_motion::{Motion, Spring};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -240,7 +240,7 @@ impl Body {
         scroller.Children()?.InsertAtBottom(&under)?;
         scroller.Children()?.InsertAtTop(&hover.visual)?;
         let thumb = c.CreateSpriteVisual()?;
-        thumb.SetBrush(&c.CreateColorBrushWithColor(smooth_compose::glass::ui_color(cx.st.pal.faint))?)?;
+        thumb.SetBrush(&c.CreateColorBrushWithColor(mybar_compose::glass::ui_color(cx.st.pal.faint))?)?;
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
@@ -545,7 +545,7 @@ impl Body {
         for (t, v) in [(0.1, 1.0), (0.6, 1.0), (1.0, 0.0)] {
             a.InsertKeyFrame(t, v)?;
         }
-        a.SetDuration(smooth_compose::glass::span(Duration::from_millis(900)))?;
+        a.SetDuration(mybar_compose::glass::span(Duration::from_millis(900)))?;
         self.thumb.StartAnimation(h!("Opacity"), &a)
     }
     /// Begin where the page before this one had got to.

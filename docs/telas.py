@@ -1,6 +1,6 @@
 """Refaz as imagens do README, com dados de exemplo. Precisa do Python com o Pillow.
 
-    cargo build -p smooth-shell
+    cargo build -p mybar-shell
     python docs/telas.py
 """
 import subprocess
@@ -35,7 +35,7 @@ TEMAS = {"tema-liquido": "liquid", "tema-fume": "smoke", "tema-preto": "black", 
 def desenhar(tela, tema="liquid"):
     with tempfile.TemporaryDirectory() as pasta:
         png = Path(pasta) / "tela.png"
-        programa = RAIZ / "target" / "debug" / "smooth.exe"
+        programa = RAIZ / "target" / "debug" / "myBar.exe"
         subprocess.run([programa, "--render", tela, png, tema, "pt", "scale=2", f"wall={FOTOS / 'fundo.jpg'}", "accent=#7aa2f7"], check=True, stderr=subprocess.DEVNULL)
         return Image.open(png).convert("RGB")
 

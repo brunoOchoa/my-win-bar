@@ -1,5 +1,5 @@
 //! Moments of a drop as an SVG, and what an outline costs: `cargo run --release --example film > drop.svg`
-use smooth_goo::*;
+use mybar_goo::*;
 use std::time::Instant;
 
 fn main() {

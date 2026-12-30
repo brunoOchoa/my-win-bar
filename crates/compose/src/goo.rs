@@ -4,10 +4,10 @@
 //! the next, so this moves without the program, like everything else.
 use crate::gfx::Gfx;
 use crate::glass::{cast, span, ui_color, Bare, Chrome, Glass, Shape};
-pub use smooth_goo::Cling;
-use smooth_goo::{outline, Birth, Blob, Bud, Contour, Pour, AWAY};
-use smooth_shapes::color::{Color, Palette};
-use smooth_shapes::{rect, Rect};
+pub use mybar_goo::Cling;
+use mybar_goo::{outline, Birth, Blob, Bud, Contour, Pour, AWAY};
+use mybar_shapes::color::{Color, Palette};
+use mybar_shapes::{rect, Rect};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};

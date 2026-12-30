@@ -5,7 +5,7 @@ use crate::gfx::Gfx;
 use crate::glass::shadow_pixels;
 use crate::painter::Painter;
 use crate::thumbs::{shared, Tree};
-use smooth_shapes::{rect, Rect};
+use mybar_shapes::{rect, Rect};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::*;

@@ -7,15 +7,15 @@ version = "0.6.0"
 edition = "2021"
 rust-version = "1.90"
 license = "GPL-3.0-only"
-authors = ["Smooth contributors"]
+authors = ["myBar and Smooth contributors"]
 
 [workspace.dependencies]
-smooth-shapes = { path = "crates/shapes" }
-smooth-core = { path = "crates/core" }
-smooth-motion = { path = "crates/motion" }
-smooth-goo = { path = "crates/goo" }
-smooth-compose = { path = "crates/compose" }
-smooth-platform = { path = "crates/platform" }
+mybar-shapes = { path = "crates/shapes" }
+mybar-core = { path = "crates/core" }
+mybar-motion = { path = "crates/motion" }
+mybar-goo = { path = "crates/goo" }
+mybar-compose = { path = "crates/compose" }
+mybar-platform = { path = "crates/platform" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 toml = "0.9"

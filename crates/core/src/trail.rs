@@ -677,7 +677,7 @@ mod tests {
         assert_eq!(program("A=1 python $S/look.py secret"), "look.py");
         assert_eq!(program("bash -c 'x y'"), "bash");
         assert_eq!(program("\"$E\" --headless"), "");
-        assert_eq!(program("C:/x/smooth.exe --quit"), "smooth");
+        assert_eq!(program("C:/x/myBar.exe --quit"), "myBar");
         assert_eq!(program("ls"), "");
         let mut t = Trail::default();
         t.read(&call("a", "Bash", json!({"command": "gh run watch", "description": "Wait for the tests\nand"}), 1));

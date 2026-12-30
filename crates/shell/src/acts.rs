@@ -5,14 +5,14 @@ use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
-use smooth_core::config::Agents;
-use smooth_core::edit::TextBox;
-use smooth_core::i18n::tr;
-use smooth_core::removal::Remove;
-use smooth_core::stash::StashKind;
-use smooth_core::store::{OwnEvent, Todo};
-use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, spotify, taskbar, tray, util, wallpaper, wins};
+use mybar_core::config::Agents;
+use mybar_core::edit::TextBox;
+use mybar_core::i18n::tr;
+use mybar_core::removal::Remove;
+use mybar_core::stash::StashKind;
+use mybar_core::store::{OwnEvent, Todo};
+use mybar_core::{quickadd, Rect};
+use mybar_platform::{apps, audio, clipboard, media, net, notify, power, spotify, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
 
@@ -45,10 +45,10 @@ impl App {
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
                     self.close(false);
                 }
-                if matches!(&m, Menu::App(id) if id == smooth_platform::apps::TEAMS) {
+                if matches!(&m, Menu::App(id) if id == mybar_platform::apps::TEAMS) {
                     // Without Teams there is nobody to tell.
-                    let runs = self.st.tray.iter().any(tray::of_teams) || !self.st.windows_on(smooth_platform::apps::TEAMS, 0).is_empty();
-                    self.st.presences = if runs { smooth_platform::apps::presences() } else { vec![] };
+                    let runs = self.st.tray.iter().any(tray::of_teams) || !self.st.windows_on(mybar_platform::apps::TEAMS, 0).is_empty();
+                    self.st.presences = if runs { mybar_platform::apps::presences() } else { vec![] };
                 }
                 self.open_menu(What::Menu(m), at.monitor, at.x, at.y)
             }
@@ -62,7 +62,7 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(mybar_core::config::Island::Apps))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
@@ -146,7 +146,7 @@ impl App {
             }
             Act::Presence(p) => {
                 let link = self.link.clone();
-                smooth_platform::apps::set_presence(p, move || link.send(crate::jobs::Msg::NoPresence));
+                mybar_platform::apps::set_presence(p, move || link.send(crate::jobs::Msg::NoPresence));
             }
             Act::Bring(h) => {
                 wins::bring(h);
@@ -231,7 +231,7 @@ impl App {
                     self.st.toast = None;
                     self.dirty |= topic::NOTES;
                 }
-                if let Some(link) = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::link(&r, &id)) {
+                if let Some(link) = mybar_platform::agents::root().and_then(|r| mybar_platform::agents::link(&r, &id)) {
                     self.act(Act::Url(link), at);
                 }
             }
@@ -419,7 +419,7 @@ impl App {
             }
             Act::Spotify(true) => {
                 self.commit_field();
-                match smooth_core::spotify::client(&self.st.cfg.feeds.spotify) {
+                match mybar_core::spotify::client(&self.st.cfg.feeds.spotify) {
                     Some(id) if !self.run.hands_off => {
                         let words = tr("Done. You can close this page.").to_string();
                         let _ = self.to.spotify.send(spotify::Cmd::Connect(id, words));
@@ -510,7 +510,7 @@ impl App {
             }
             Act::ClaudeDrop(id) => {
                 self.st.sessions.retain(|s| s.id != id);
-                self.heard.gone.insert(id, smooth_platform::util::now());
+                self.heard.gone.insert(id, mybar_platform::util::now());
                 self.dirty |= topic::LIMITS;
             }
             Act::ClaudeGo(id) => {
@@ -581,7 +581,7 @@ impl App {
     /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.
     /// Bring up a session of Claude Code: the conversation itself in the Claude app, or else the window it is in.
     pub fn go_to(&mut self, host: &str, pids: &[u32], at: At) -> bool {
-        if let Some(l) = smooth_core::claude::link(host) {
+        if let Some(l) = mybar_core::claude::link(host) {
             wins::let_forward();
             self.act(Act::Url(l), at);
             return true;
@@ -594,7 +594,7 @@ impl App {
     fn show(&mut self, id: &str) {
         // On whatever screen it is.
         let all: Vec<isize> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| w.hwnd).collect();
-        let Some(w) = smooth_core::tasks::to_show(&all, self.st.active) else {
+        let Some(w) = mybar_core::tasks::to_show(&all, self.st.active) else {
             return self.launch(id.to_string(), false);
         };
         self.close(false);
@@ -773,7 +773,7 @@ impl App {
     }
 
     /// The colour under the pointer, and the click that takes it.
-    pub fn picked(&mut self, p: Option<(smooth_core::color::Color, i32, i32, bool)>) {
+    pub fn picked(&mut self, p: Option<(mybar_core::color::Color, i32, i32, bool)>) {
         self.shown.picker = None;
         self.dirty |= topic::VIEW;
         let Some((c, x, y, taken)) = p else { return };

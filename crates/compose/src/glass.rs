@@ -5,9 +5,9 @@
 use crate::effect::Effect;
 use crate::gfx::Gfx;
 use crate::goo::Goo;
-use smooth_motion::{Animated, Spring};
-use smooth_shapes::color::{Color, Palette};
-use smooth_shapes::{rect, Rect};
+use mybar_motion::{Animated, Spring};
+use mybar_shapes::color::{Color, Palette};
+use mybar_shapes::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};

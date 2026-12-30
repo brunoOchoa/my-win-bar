@@ -8,12 +8,12 @@ use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
-use smooth_core::config::{Bar, Island};
-use smooth_core::edit::{Move, TextBox};
-use smooth_core::i18n::tr;
-use smooth_core::layout::{drop_index, move_item};
-use smooth_core::{rect, Rect};
-use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
+use mybar_core::config::{Bar, Island};
+use mybar_core::edit::{Move, TextBox};
+use mybar_core::i18n::tr;
+use mybar_core::layout::{drop_index, move_item};
+use mybar_core::{rect, Rect};
+use mybar_platform::{audio, clipboard, keys, taskbar, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -542,7 +542,7 @@ impl App {
                             (Act::None, _) if self.is_island(n, slot) => Act::Open(What::Menu(Menu::Bar)),
                             (Act::TrayMenu(i), _) if win::held(VK_SHIFT) => {
                                 let Some(icon) = self.st.tray.get(*i) else { return };
-                                let pid = smooth_platform::tray::owner_pid(icon);
+                                let pid = mybar_platform::tray::owner_pid(icon);
                                 let end = (pid != 0 && !wins::is_shell(pid)).then_some(pid);
                                 Act::Open(What::Menu(Menu::Tray(end, icon.pin_key.clone())))
                             }
@@ -572,7 +572,7 @@ impl App {
             Grab::Sheet(..) => self.dirty |= topic::VIEW,
             Grab::Window => self.drop_window(),
             Grab::Card(card, from) => {
-                if smooth_core::stack::thrown(x - from) {
+                if mybar_core::stack::thrown(x - from) {
                     // It is still known as the pulled one, so it leaves to that side.
                     self.drop_card(card);
                 } else {
@@ -647,7 +647,7 @@ impl App {
                 for x in self.st.screens.iter_mut().filter(|x| x.monitor == *m) {
                     x.level = v;
                 }
-                let _ = self.to.light.send(smooth_platform::power::Cmd::Set(*m, v));
+                let _ = self.to.light.send(mybar_platform::power::Cmd::Set(*m, v));
                 self.dirty |= topic::SOUND;
             }
             Slide::Seek => {
@@ -663,7 +663,7 @@ impl App {
     fn slide_end(&mut self, s: &Slide) {
         // A song is moved once, when the finger lifts.
         if let (Slide::Seek, Some(t)) = (s, &self.st.track) {
-            let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.position));
+            let _ = self.to.media.send(mybar_platform::media::Cmd::Seek(t.position));
         }
     }
 
@@ -904,7 +904,7 @@ impl App {
     }
 
     /// Search only among such things.
-    pub fn look_for(&mut self, s: smooth_core::search::Scope) {
+    pub fn look_for(&mut self, s: mybar_core::search::Scope) {
         (self.st.scope, self.st.selected) = (s, 0);
         self.st.sift();
         self.dirty |= topic::SEARCH;
@@ -1264,7 +1264,7 @@ impl App {
         if keys::SWITCHING.load(Relaxed) && !self.switch_all.is_empty() {
             let here = self.here();
             if let Some((show, k)) = self.screen(here).map(|s| (s.show, s.scale)) {
-                let size = |h: &isize| Some((*h, smooth_compose::reel::source_size(show, *h).map(|s| (s.0 / k, s.1 / k))?));
+                let size = |h: &isize| Some((*h, mybar_compose::reel::source_size(show, *h).map(|s| (s.0 / k, s.1 / k))?));
                 self.st.shots = self.switch_all.iter().filter_map(size).collect();
             }
             self.open(What::Switcher, Some(here), None);
@@ -1324,7 +1324,7 @@ impl App {
         let fits = |h: &isize| {
             let Some(w) = st.wins.iter().find(|w| w.hwnd == *h) else { return false };
             let app = st.owner.get(h).map(|o| st.app_name(o)).unwrap_or_default();
-            q.is_empty() || smooth_core::search::score(&q, &app).max(smooth_core::search::score(&q, &w.title)).is_some()
+            q.is_empty() || mybar_core::search::score(&q, &app).max(mybar_core::search::score(&q, &w.title)).is_some()
         };
         let v: Vec<isize> = self.switch_all.iter().filter(|h| fits(h)).copied().collect();
         self.st.switch = v;
@@ -1370,7 +1370,7 @@ impl App {
         }
     }
     pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
-        use smooth_core::stash::StashKind;
+        use mybar_core::stash::StashKind;
         if !files.is_empty() {
             self.keep(StashKind::Files(files));
         } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {

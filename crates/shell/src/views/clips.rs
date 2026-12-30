@@ -4,10 +4,10 @@ use super::home::ago;
 use crate::icons::BIG;
 use crate::state::*;
 use crate::ui::*;
-use smooth_compose::{Align, TextStyle};
-use smooth_core::i18n::{plural, tr};
-use smooth_core::stash::{Sort, StashItem, StashKind};
-use smooth_core::{rect, Rect};
+use mybar_compose::{Align, TextStyle};
+use mybar_core::i18n::{plural, tr};
+use mybar_core::stash::{Sort, StashItem, StashKind};
+use mybar_core::{rect, Rect};
 
 use super::{BUTTON, FIELD, GAP, INSET, PAD};
 const TOP: f32 = 44.0;
@@ -312,7 +312,7 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
         StashKind::Text(t) => match i.color() {
             Some(col) => {
                 ui.p.fill(a, FIELD, col);
-                let ink = if col.luminance() > 0.4 { smooth_core::color::Color::BLACK } else { smooth_core::color::Color::WHITE };
+                let ink = if col.luminance() > 0.4 { mybar_core::color::Color::BLACK } else { mybar_core::color::Color::WHITE };
                 ui.center(t.trim(), a, 22.0, 600, ink);
             }
             None if i.link().is_some() => {
@@ -357,7 +357,7 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     }
 }
 /// A picture as large as fits, but a small one is not blown up much.
-fn framed(ui: &Ui, b: &smooth_compose::Bitmap, a: Rect) {
+fn framed(ui: &Ui, b: &mybar_compose::Bitmap, a: Rect) {
     let (w, h) = (b.w as f32, b.h as f32);
     let k = (a.w / w).min(a.h / h).min(2.0);
     let r = a.center((w * k).round(), (h * k).round());

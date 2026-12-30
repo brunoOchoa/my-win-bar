@@ -2,8 +2,8 @@
 use crate::image::{self, Pixels};
 use crate::util::{file_stem, hwnd, id, process_path, reg_keys, reg_text, text};
 use crate::Post;
-use smooth_core::layout::land;
-use smooth_core::{rect, Rect};
+use mybar_core::layout::land;
+use mybar_core::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -406,7 +406,7 @@ pub fn put(h: isize, at: Rect) -> bool {
 pub fn settle(h: isize, at: Rect, work: Rect) {
     let Some(q) = seen(h) else { return };
     let off = |a: f32, b: f32| (a - b).abs() > 1.0;
-    let to = smooth_core::tile::within(rect(at.x, at.y, q.w.max(at.w), q.h.max(at.h)), work);
+    let to = mybar_core::tile::within(rect(at.x, at.y, q.w.max(at.w), q.h.max(at.h)), work);
     if off(q.x, to.x) || off(q.y, to.y) || off(q.w, at.w) || off(q.h, at.h) {
         put(h, rect(to.x, to.y, at.w, at.h));
     }
@@ -611,7 +611,7 @@ pub fn fullscreen(h: isize) -> Option<isize> {
         let style = WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32);
         let full = is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor);
         // While a screenshot is taken, a still picture of everything covers the screen. The bar is in it and would jump if it left.
-        let still = || smooth_core::stash::is_shot(&process_path(pid).unwrap_or_default(), None);
+        let still = || mybar_core::stash::is_shot(&process_path(pid).unwrap_or_default(), None);
         (full && !still()).then_some(m.0 as isize)
     }
 }

@@ -1,20 +1,20 @@
 //! Everything the interface can show, and everything it can ask for.
-use smooth_compose::Bitmap;
-use smooth_core::agents::{Agent, Phase};
-use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island};
-use smooth_core::date::{minutes, Date};
-use smooth_core::edit::TextBox;
-use smooth_core::feeds::{Town, Weather};
-use smooth_core::ics::Event;
-use smooth_core::release::{Release, Version};
-use smooth_core::search::Scope;
-use smooth_core::stash::{Sort, Stash};
-use smooth_core::store::{OwnEvent, ScreenTime, Todo};
-use smooth_core::tasks::Task;
-use smooth_core::usage::Plan;
-use smooth_platform as os;
-use smooth_platform::image::Pixels;
+use mybar_compose::Bitmap;
+use mybar_core::agents::{Agent, Phase};
+use mybar_core::color::{Color, Palette};
+use mybar_core::config::{Agents, AppsOn, Config, Island};
+use mybar_core::date::{minutes, Date};
+use mybar_core::edit::TextBox;
+use mybar_core::feeds::{Town, Weather};
+use mybar_core::ics::Event;
+use mybar_core::release::{Release, Version};
+use mybar_core::search::Scope;
+use mybar_core::stash::{Sort, Stash};
+use mybar_core::store::{OwnEvent, ScreenTime, Todo};
+use mybar_core::tasks::Task;
+use mybar_core::usage::Plan;
+use mybar_platform as os;
+use mybar_platform::image::Pixels;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
@@ -197,7 +197,7 @@ pub enum Act {
     ShowDesktop,
     CloseWindow(isize),
     /// Share a screen among its windows in this way.
-    Tile(isize, smooth_core::tile::Tiling),
+    Tile(isize, mybar_core::tile::Tiling),
     /// The screen somebody works on; all of them; as it was before.
     TileNext,
     TileAll,
@@ -205,7 +205,7 @@ pub enum Act {
     /// Show another screen on the map.
     Room(isize),
     /// What Teams says about its user.
-    Presence(smooth_core::presence::Presence),
+    Presence(mybar_core::presence::Presence),
     /// Give a minimised window its place back.
     Bring(isize),
     Media(os::media::Cmd),
@@ -270,7 +270,7 @@ pub enum Act {
     Autostart(bool),
     Claude(Claude),
     /// Which news of its sessions to tell. Writes the hooks, or takes them out.
-    ClaudeNews(smooth_core::config::Agents),
+    ClaudeNews(mybar_core::config::Agents),
     /// Go to one of its sessions.
     ClaudeGo(String),
     /// Show its steps, or no longer.
@@ -343,7 +343,7 @@ pub struct Stack {
     pub until: Instant,
     pub monitor: isize,
     /// The cards that are about a session of Claude Code.
-    pub sessions: HashMap<u32, smooth_core::claude::News>,
+    pub sessions: HashMap<u32, mybar_core::claude::News>,
     last: u32,
 }
 impl Stack {
@@ -353,7 +353,7 @@ impl Stack {
     pub fn put(&mut self, n: os::notify::Note, until: Instant) -> u32 {
         self.last += 1;
         self.cards.insert(0, (self.last, n));
-        self.cards.truncate(smooth_core::stack::MOST);
+        self.cards.truncate(mybar_core::stack::MOST);
         self.until = until;
         self.tidy();
         self.last
@@ -469,7 +469,7 @@ pub struct State {
     pub order: Vec<String>,
     pub taskbar_pins: Vec<String>,
     /// The same pins as Windows keeps them.
-    pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
+    pub shortcuts: Vec<mybar_core::tasks::Shortcut>,
     pub icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
     pub wanted: RefCell<HashSet<String>>,
 
@@ -516,9 +516,9 @@ pub struct State {
     pub screen: ScreenTime,
     pub accounts: Vec<Plan>,
     /// The open sessions of Claude Code. Up to date while somebody looks at them or one of them waits.
-    pub sessions: Vec<smooth_core::claude::Session>,
+    pub sessions: Vec<mybar_core::claude::Session>,
     /// What each of them does, step by step. Up to date while one is at work.
-    pub trails: HashMap<String, smooth_core::trail::Trail>,
+    pub trails: HashMap<String, mybar_core::trail::Trail>,
     /// Something the bar says about them for a moment.
     pub flash: Option<crate::views::steps::Flash>,
     /// The session whose steps are listed.
@@ -526,9 +526,9 @@ pub struct State {
     /// What was copied last in the settings: its button says so.
     pub copied: Option<String>,
     /// The news that opened the panel by itself. Then the panel shows nothing else.
-    pub told: Option<smooth_core::claude::News>,
+    pub told: Option<mybar_core::claude::News>,
     /// What has been chosen of the questions of a session.
-    pub picks: Option<smooth_core::claude::Picks>,
+    pub picks: Option<mybar_core::claude::Picks>,
     /// Memory is being freed (`Err`) or so much was, since its panel was opened.
     pub freed: Option<Result<u64, ()>>,
     pub found: crate::jobs::Found,
@@ -570,9 +570,9 @@ pub struct State {
     pub displays: Vec<(os::util::Named, os::util::Monitor)>,
     pub desk: crate::desk::Desk,
     /// What Teams offers its user to be, as of the last time its menu opened.
-    pub presences: Vec<smooth_core::presence::Presence>,
+    pub presences: Vec<mybar_core::presence::Presence>,
     /// What it says now, as far as its icon shows it.
-    pub teams: Option<smooth_core::presence::Sign>,
+    pub teams: Option<mybar_core::presence::Sign>,
     /// The poster of what Stremio plays, by its name.
     pub poster: Option<(String, Option<Arc<Pixels>>)>,
     pub claude_ready: bool,
@@ -583,10 +583,10 @@ pub struct State {
 
 impl State {
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
-        let accent = smooth_core::color::AMBER;
+        let accent = mybar_core::color::AMBER;
         let now = os::util::local_now();
         State {
-            pal: Palette::new(smooth_core::color::Skin::Smoke, accent, cfg.look.tint),
+            pal: Palette::new(mybar_core::color::Skin::Smoke, accent, cfg.look.tint),
             cfg,
             look,
             accent,
@@ -688,7 +688,7 @@ impl State {
         Date::of(self.now)
     }
     pub fn h24(&self) -> bool {
-        use smooth_core::config::Clock;
+        use mybar_core::config::Clock;
         match self.cfg.general.clock {
             Clock::Auto => self.look.h24,
             Clock::H24 => true,
@@ -696,7 +696,7 @@ impl State {
         }
     }
     pub fn clock(&self, minutes: i64) -> String {
-        smooth_core::date::clock(minutes, self.h24())
+        mybar_core::date::clock(minutes, self.h24())
     }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())
@@ -753,7 +753,7 @@ impl State {
         if !self.own_only(monitor) {
             return self.tasks.clone();
         }
-        smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && w.monitor == monitor))
+        mybar_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && w.monitor == monitor))
     }
     /// The windows an app button of that screen stands for, front to back. If they are all elsewhere, those.
     pub fn windows_on(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {
@@ -802,7 +802,7 @@ impl State {
         match p {
             Some(p) if self.arts.get(app).is_some_and(|a| Arc::ptr_eq(&a.source, p)) => self.arts.get_mut(app).unwrap().title = title.into(),
             Some(p) => {
-                self.arts.insert(app.into(), Art { title: title.into(), source: p.clone(), picture: Bitmap::new(p.w, p.h, p.bgra.clone()), veil: smooth_core::color::veil(&p.rgba()) });
+                self.arts.insert(app.into(), Art { title: title.into(), source: p.clone(), picture: Bitmap::new(p.w, p.h, p.bgra.clone()), veil: mybar_core::color::veil(&p.rgba()) });
             }
             None if self.arts.get(app).is_some_and(|a| a.title != title) => {
                 self.arts.remove(app);
@@ -842,7 +842,7 @@ impl State {
         self.apps.iter().find(|a| a.name.starts_with("T3 Code"))
     }
     /// The sessions of Claude Code that wait for the user, if they are to be told about.
-    pub fn claude_waits(&self) -> impl Iterator<Item = &smooth_core::claude::Session> {
+    pub fn claude_waits(&self) -> impl Iterator<Item = &mybar_core::claude::Session> {
         self.sessions.iter().filter(|s| s.phase.waits() && self.cfg.alerts.claude != Agents::Off)
     }
     /// Whether one of them is at work.

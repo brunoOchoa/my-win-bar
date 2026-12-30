@@ -3,9 +3,9 @@ use super::{BUTTON, CONTROL, GAP, INSET, PAD, SECTION, TITLE};
 use crate::desk::Room;
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::i18n::{plural, tr};
-use smooth_core::tile::Tiling;
-use smooth_core::{rect, Rect};
+use mybar_core::i18n::{plural, tr};
+use mybar_core::tile::Tiling;
+use mybar_core::{rect, Rect};
 
 const W: f32 = 474.0;
 /// The air around the map in its card, and how high the map gets at most: of an upright screen, and of others.
@@ -46,7 +46,7 @@ fn sketch(r: &Room) -> (f32, f32) {
         (74.0, 42.0)
     }
 }
-fn away(st: &State) -> impl Iterator<Item = &smooth_platform::wins::Win> {
+fn away(st: &State) -> impl Iterator<Item = &mybar_platform::wins::Win> {
     st.wins.iter().filter(|w| w.minimized)
 }
 
@@ -239,7 +239,7 @@ mod tests {
 
     #[test]
     fn the_map_keeps_to_its_screen() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let look = mybar_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         let area = rect(-1080.0, -760.0, 1080.0, 1920.0);
         let room = Room { id: 3, name: "Left".into(), area, work: area, scale: 1.0 };

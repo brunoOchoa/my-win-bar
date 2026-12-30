@@ -1,10 +1,10 @@
 //! The controls. A view is a function that draws itself and says what can be clicked;
 //! anything that has to move is declared here and carried out by the compositor.
 use crate::state::*;
-use smooth_compose::{Align, Bitmap, Painter, TextStyle};
-use smooth_core::color::{Color, Palette};
-use smooth_core::presence::{Presence, Sign};
-use smooth_core::{rect, Rect};
+use mybar_compose::{Align, Bitmap, Painter, TextStyle};
+use mybar_core::color::{Color, Palette};
+use mybar_core::presence::{Presence, Sign};
+use mybar_core::{rect, Rect};
 use std::rc::Rc;
 
 pub mod g {
@@ -528,7 +528,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         }
     }
     /// Who a notification is from: their picture with the app in the corner, or just the app.
-    pub fn sender(&self, n: &smooth_platform::notify::Note, r: Rect) {
+    pub fn sender(&self, n: &mybar_platform::notify::Note, r: Rect) {
         let app = if n.aumid.is_empty() { IconRef::Glyph(g::BELL) } else { IconRef::App(self.st.sender(n)) };
         match n.face.as_ref().filter(|_| self.p.sees(r)).and_then(|f| Some((self.st.icon(&format!("{}{}", crate::icons::FACE, f.path))?, f.round))) {
             Some((b, round)) => {
@@ -557,7 +557,7 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
 
 /// The round sign Teams has for this.
 pub fn presence_sign(p: &Painter, c: &Palette, r: Rect, s: Presence) {
-    const AWAY: Color = smooth_core::color::rgb(0xf2b338);
+    const AWAY: Color = mybar_core::color::rgb(0xf2b338);
     let dot = |col| p.circle(r.cx(), r.cy(), r.h / 2.0, col);
     match s {
         Presence::Available => dot(c.good),
@@ -628,7 +628,7 @@ pub fn bytes(n: u64) -> String {
         _ => (n / 1024.0, "KB"),
     };
     let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { format!("{v:.1}") };
-    format!("{} {}", if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s }, smooth_core::i18n::tr(u))
+    format!("{} {}", if mybar_core::i18n::decimal_comma() { s.replace('.', ",") } else { s }, mybar_core::i18n::tr(u))
 }
 /// How high the line of a level is.
 pub const LEVEL: f32 = 8.0;

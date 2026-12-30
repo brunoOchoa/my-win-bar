@@ -16,9 +16,9 @@ Feche e abra o Terminal. Baixe o repositório com `git clone`, abra a pasta no C
 ## Onde estamos (27 de dezembro de 2026)
 - A primeira versão com a gota foi aberta em um PC com Windows 11 e **funcionou**. Há detalhes a melhorar, ainda não listados.
 - O GitHub compila e testa cada envio à `main` em um Windows de verdade: em 27 de dezembro, 280 testes passaram (3 ficam de fora por padrão).
-  O programa pronto fica em Actions, na execução mais recente, como `smooth-x64`.
+  O programa pronto fica em Actions, na execução mais recente, como `mybar-x64`.
 - O pacote testado no PC foi compilado no Linux (alvo `windows-gnu`). O de `testar.cmd` usa o MSVC e também abriu e fechou direito.
-- Para fechar uma cópia aberta com dois cliques em `smooth.exe`, use `smooth.exe --quit`; `fechar.cmd` encerra a de `testar.cmd` e a de `usar.cmd`.
+- Para fechar uma cópia aberta com dois cliques em `myBar.exe`, use `myBar.exe --quit`; `fechar.cmd` encerra a de `testar.cmd` e a de `usar.cmd`.
 
 ## Detalhes a corrigir
 - [x] A sombra do painel só aparecia no fim da gota. Agora corre junto, na ida e na volta (`Birth::at`, campo `shadow`).
@@ -33,8 +33,8 @@ A barra fica embaixo, com espaço reservado, e só no monitor principal. Os outr
   da resposta (`forward_later` em `tray.rs`). E a do Windows voltava em auto-ocultar, porque o pedido caía na nossa janela que ainda fechava
   (`restore` em `taskbar.rs`: só apaga a anotação quando o Explorer aceita).
 - [ ] Usar por alguns dias e corrigir o que incomodar.
-- [x] Abrir junto com o Windows: chave `Run` do usuário, valor `Smooth`, com `--home` apontando para `target\dados` (`start_line` em `install.rs`).
-  Falta ver em uma entrada de verdade no Windows. Usa `target\fast\smooth.exe`: um `cargo clean` apaga o programa e os dados.
+- [x] Abrir junto com o Windows: chave `Run` do usuário, valor `myBar`, com `--home` apontando para `target\dados` (`start_line` em `install.rs`).
+  Falta ver em uma entrada de verdade no Windows. Usa `target\fast\myBar.exe`: um `cargo clean` apaga o programa e os dados.
 
 ## As medidas de todos os painéis (feito)
 Pedidas pelo dono do projeto em 28 de dezembro de 2026 e aplicadas no mesmo dia. As constantes estão em `crates/shell/src/views/mod.rs`.

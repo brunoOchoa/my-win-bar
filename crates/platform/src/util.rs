@@ -36,20 +36,20 @@ pub fn take(p: PWSTR) -> String {
     }
 }
 
-/// `%LOCALAPPDATA%\Smooth`, or `SMOOTH_HOME` for tests and portable use.
+/// `%LOCALAPPDATA%\myBar`, or `MYBAR_HOME` for tests and portable use.
 pub fn data_dir() -> PathBuf {
-    if let Some(p) = std::env::var_os("SMOOTH_HOME") {
+    if let Some(p) = std::env::var_os("MYBAR_HOME") {
         // Written one way only: copies find each other by this name.
         return PathBuf::from(p).components().collect();
     }
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join(smooth_core::APP)
+    base.join(mybar_core::APP)
 }
 
 /// Of several, the first in this order counts: no comes before yes. The last one leaves it to Claude Code.
 const ANSWERS: [&str; 3] = ["deny", "allow", "none"];
 fn answer_name(key: &str, which: &str) -> HSTRING {
-    HSTRING::from(format!("Local\\SmoothAsk-{key}-{which}"))
+    HSTRING::from(format!("Local\\MyBarAsk-{key}-{which}"))
 }
 /// A question to the running copy, with its answers to wait for.
 pub struct Question([HANDLE; 3]);
@@ -251,7 +251,7 @@ pub fn system_look() -> SystemLook {
             transparency: reg_u32(HKEY_CURRENT_USER, P, "EnableTransparency") != Some(0),
             animations: anim.as_bool(),
             h24,
-            language: smooth_core::i18n::detect(&ui_language()),
+            language: mybar_core::i18n::detect(&ui_language()),
             // Kept as 0xaabbggrr.
             accent: reg_u32(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\DWM", "AccentColor").map(|c| c.swap_bytes() >> 8),
         }

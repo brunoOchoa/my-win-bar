@@ -3,13 +3,13 @@ use crate::app::{App, Tick};
 use crate::state::*;
 use crate::views::topic;
 use crate::win;
-use smooth_compose::{Actor, Stage};
-use smooth_core::config::Island;
-use smooth_core::i18n::tr;
-use smooth_core::tile::{place, Tiling};
-use smooth_core::{rect, Rect};
-use smooth_platform::util::Monitor;
-use smooth_platform::wins;
+use mybar_compose::{Actor, Stage};
+use mybar_core::config::Island;
+use mybar_core::i18n::tr;
+use mybar_core::tile::{place, Tiling};
+use mybar_core::{rect, Rect};
+use mybar_platform::util::Monitor;
+use mybar_platform::wins;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -21,7 +21,7 @@ const BACK: usize = 10;
 const LOOKS: [u64; 3] = [160, 260, 500];
 
 /// Automatic checks arrange only windows with this in their title, never those of somebody at work.
-const CHECKED: &str = "smooth-test";
+const CHECKED: &str = "mybar-test";
 
 /// One of the screens.
 #[derive(Clone, Debug, PartialEq)]
@@ -153,7 +153,7 @@ impl App {
     /// See where all windows are.
     pub fn survey(&mut self) {
         let screens: Vec<Monitor> = self.st.displays.iter().map(|d| d.1.clone()).collect();
-        let area = |m: &Monitor| smooth_core::rect(m.x as f32, m.y as f32, m.w as f32, m.h as f32);
+        let area = |m: &Monitor| mybar_core::rect(m.x as f32, m.y as f32, m.w as f32, m.h as f32);
         let checks = self.run.hands_off;
         let d = &mut self.st.desk;
         d.rooms = names(&screens).into_iter().zip(&screens).map(|(name, m)| Room { id: m.id, name, area: area(m), work: wins::work_area(m.id).unwrap_or(area(m)), scale: m.scale }).collect();
@@ -455,7 +455,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use smooth_core::rect;
+    use mybar_core::rect;
 
     #[test]
     fn screens_are_called_by_their_side() {

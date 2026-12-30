@@ -1,7 +1,7 @@
-# Barra: guia do projeto
+# myBar: guia do projeto
 
 Barra e painéis próprios para Windows 11, em Rust, com base no Smooth 0.6.0 (GPL 3). Responda em português do Brasil, de forma simples.
-O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `docs/DESIGN.md` antes de mexer no motor e
+O programa se chama **myBar** (`myBar.exe`; caixas `mybar-*`). "Smooth" só fica nos créditos, nas licenças, no histórico e em `release::REPO`. Leia `docs/DESIGN.md` antes de mexer no motor e
 `docs/CONTINUAR.md` para saber o que vem agora.
 
 ## O que o produto deve ser
@@ -39,7 +39,7 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
   com curvas entregues ao DirectComposition. Só cabe um alvo por cima da janela: enquanto o carrossel existe, `Thumbs` não desenha.
 - Teclas simuladas não abrem o nosso Alt+Tab (o gancho as ignora de propósito); para ver na tela, use o teclado.
 - No modo de teste (`--try`), o Alt+Tab também é nosso; as outras teclas continuam do Windows.
-- Avisos do Claude Code: ele chama `smooth.exe --claude-hook --home <pasta>` (hooks em `~/.claude/settings.json`), que deixa um arquivo em
+- Avisos do Claude Code: ele chama `myBar.exe --claude-hook --home <pasta>` (hooks em `~/.claude/settings.json`), que deixa um arquivo em
   `claude-news` e chama a barra com `Call::News`. Só o `PermissionRequest` responde, e só quando
   alguém clica em Permitir ou Negar; sem clique, fica calado e vale a pergunta do próprio Claude, que aparece ao mesmo tempo.
 - O aviso de uma sessão abre sozinho o painel de IA só com ela (`tell` em `app.rs`, `State::told`, `told` em `views/widgets.rs`), sem pegar o
@@ -104,7 +104,7 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
 - A capa do que toca **é o fundo do cartão** (`State::ground`): uma peça `under`, nítida, com um preto liso por cima cuja força depende do brilho dela
   (`color::veil`, com teste). O que fica sobre ela é sempre branco (`on_picture`), em todos os temas. Sem capa, o cartão é só tingido, com o ícone do app.
 - As capas pequenas são sprites com a chave `art:<app>:<título>`: quando outro player vira o principal, o fundo cresce a partir da pequena (`Piece::out_of`).
-- Para ver com outra capa: `smooth.exe --render media saida.png liquid pt scale=2 cover=foto.png`.
+- Para ver com outra capa: `myBar.exe --render media saida.png liquid pt scale=2 cover=foto.png`.
 - `Act::Front` traz o app para a frente ou o abre; ao contrário de `Act::App`, nunca o minimiza.
 - O Windows não entrega fila nem playlists. A fila vem da API do Spotify (`core/src/spotify.rs`, `platform/src/spotify.rs`): cada pessoa cria o seu app lá,
   cola o Client ID em Ajustes → Música e entra pelo navegador (PKCE, sem segredo no código; a volta é `http://127.0.0.1:8377/spotify`).
@@ -137,7 +137,7 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
   (`compose/src/stage.rs`, `Play` em `shell/src/desk.rs`) que mostra imagens vivas de tudo; só essas imagens deslizam, e quem as move é o compositor. Até
   150 ms cada imagem mostra só a parte que já tinha desenho; depois entra a nova por cima. No fim o palco some em 90 ms. O vidro mostra o palco (`Overlay::over`).
 - O mapa do painel não se anima: redesenhá-lo a cada passo era o que mais gastava.
-- Com `SMOOTH_TEST` só se arrumam janelas com `smooth-test` no título. Teste assim, nunca com as janelas de quem está usando o PC.
+- Com `MYBAR_TEST` só se arrumam janelas com `mybar-test` no título. Teste assim, nunca com as janelas de quem está usando o PC.
 - Ferramentas de captura de tela não contam como tela cheia (`fullscreen`), senão a barra sai durante o print.
 
 ## Status do Teams
@@ -152,7 +152,8 @@ O nome "Barra" é provisório; o executável ainda se chama `smooth.exe`. Leia `
 ## Regras
 - A barra do Windows sempre tem de voltar. Durante o trabalho, use `--try` (é o que `testar.cmd` faz).
   `usar.cmd` abre no modo completo, sem `--try`: esconde a do Windows, reserva o espaço e assume as teclas.
+- Para abrir a barra de quem usa o PC, passe pelo Explorer (`explorer.exe atalho.lnk`): o que o aplicativo Claude abre direto morre quando ele se atualiza.
 - Nada roda quando nada acontece; quem move é o compositor. Lógica sem Windows fica em `core` ou `goo`, com teste.
 - Antes de enviar: `cargo fmt --all`, `cargo clippy --workspace --all-targets` e `cargo test --workspace`.
-- As atualizações automáticas estão desligadas: `release::REPO` ainda aponta para o Smooth, e o botão de procurar versão instalaria o original.
+- As atualizações automáticas estão desligadas: `release::REPO` ainda aponta para o Smooth, e ele só aceita um arquivo `myBar.exe`, que lá não existe.
 - Mantenha a licença GPL 3 e o crédito ao Smooth. Não copie código, imagens nem textos do Refract, que é pago e serviu só de inspiração.

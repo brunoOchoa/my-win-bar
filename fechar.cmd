@@ -1,6 +1,6 @@
 @echo off
 cd /d "%~dp0"
-set "SMOOTH_HOME=%~dp0target\dados"
-target\fast\smooth.exe --quit
+set "MYBAR_HOME=%~dp0target\dados"
+target\fast\myBar.exe --quit
 rem Se uma copia caiu e deixou a barra do Windows escondida, ela volta aqui.
-target\fast\smooth.exe --restore
+target\fast\myBar.exe --restore

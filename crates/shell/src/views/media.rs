@@ -3,13 +3,13 @@ use super::bar::{music_color, percent};
 use super::{BUTTON, CARD, CONTROL, FIELD, GAP, INSET, PAD, SECTION, TITLE};
 use crate::state::*;
 use crate::ui::*;
-use smooth_compose::{Align, Bitmap};
-use smooth_core::color::{Color, Palette};
-use smooth_core::date::countdown;
-use smooth_core::i18n::tr;
-use smooth_core::{rect, Rect};
-use smooth_platform::media::{Button, Cmd, Player, Repeat, Track};
-use smooth_platform::spotify::State as Link;
+use mybar_compose::{Align, Bitmap};
+use mybar_core::color::{Color, Palette};
+use mybar_core::date::countdown;
+use mybar_core::i18n::tr;
+use mybar_core::{rect, Rect};
+use mybar_platform::media::{Button, Cmd, Player, Repeat, Track};
+use mybar_platform::spotify::State as Link;
 use std::rc::Rc;
 
 /// The air between the words about the song and the light under the pointer.
@@ -34,11 +34,11 @@ fn player_target(st: &State, source: &str) -> Option<Act> {
         return None;
     }
     let windows = st.wins.iter().filter_map(|w| Some((st.owner.get(&w.hwnd)?.as_str(), w.aumid.as_str(), w.exe.as_str())));
-    if let Some(id) = smooth_core::tasks::media_owner(source, windows) {
+    if let Some(id) = mybar_core::tasks::media_owner(source, windows) {
         return Some(Act::Front(id.to_owned()));
     }
     let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
-    let idx = smooth_core::tasks::match_app(source, source, &apps)?;
+    let idx = mybar_core::tasks::match_app(source, source, &apps)?;
     Some(Act::Front(st.apps[idx].id.clone()))
 }
 /// The app a player belongs to: players go by names of their own.
@@ -62,7 +62,7 @@ fn others(st: &State) -> Vec<&Player> {
     list
 }
 /// The volume of the program that plays, if it can be told which one that is.
-fn volume<'a>(st: &'a State, t: &Track) -> Option<&'a smooth_platform::audio::Session> {
+fn volume<'a>(st: &'a State, t: &Track) -> Option<&'a mybar_platform::audio::Session> {
     let (source, id) = (t.app.to_lowercase(), player_app(st, &t.app).to_lowercase());
     st.sound.sessions.iter().find(|s| {
         let stem = std::path::Path::new(&s.exe).file_stem().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -78,7 +78,7 @@ fn ahead<'a>(st: &'a State, t: &'a Track) -> Vec<(&'a Upcoming, usize)> {
         return vec![];
     }
     let titles = st.queue.iter().map(|u| u.next.song.title.as_str());
-    smooth_core::spotify::ahead(titles, &t.title, SONGS).into_iter().map(|(i, n)| (&st.queue[i], n)).collect()
+    mybar_core::spotify::ahead(titles, &t.title, SONGS).into_iter().map(|(i, n)| (&st.queue[i], n)).collect()
 }
 
 /// Where everything is, from the upper left of what is below the title.
@@ -362,7 +362,7 @@ pub fn body(ui: &mut Ui) {
     if let Some(r) = p.more {
         let [a, b] = r.columns(2, GAP)[..] else { return };
         ui.spot(a, tr("Liked songs"), BUTTON / 2.0, Act::Url("spotify:collection:tracks".into()));
-        ui.spot(b, tr("More by this artist"), BUTTON / 2.0, Act::Url(format!("spotify:search:{}", smooth_core::search::encode(if t.artist.is_empty() { &t.title } else { &t.artist }))));
+        ui.spot(b, tr("More by this artist"), BUTTON / 2.0, Act::Url(format!("spotify:search:{}", mybar_core::search::encode(if t.artist.is_empty() { &t.title } else { &t.artist }))));
     }
     if let Some(r) = p.link {
         ui.spot(r, tr("Show what comes next"), BUTTON / 2.0, Act::Open(What::Settings(Page::Music)));
@@ -404,7 +404,7 @@ pub fn piece(ui: &mut Ui, key: &str) {
             let high = name_line(st);
             let mut r = a.center(a.w, h);
             let title = r.cut_top(if two { high * 2.0 } else { high });
-            ui.p.text(&t.title, title, smooth_compose::TextStyle { size: size_of(st), weight: 600, align: Align::Left, color: c.text, wrap: two });
+            ui.p.text(&t.title, title, mybar_compose::TextStyle { size: size_of(st), weight: 600, align: Align::Left, color: c.text, wrap: two });
             if !t.artist.is_empty() {
                 ui.text(&t.artist, r.cut_top(18.0), 12.5, 400, c.dim);
             }
@@ -464,7 +464,7 @@ pub(super) fn transport_keys(ui: &mut Ui, keys: Rect, playing: bool, prev: Optio
     }
     if let Some(cmd) = toggle {
         ui.p.circle(k.cx(), k.cy(), 16.0, c.text);
-        let ink = if c.dark { smooth_core::color::rgb(0x111114) } else { smooth_core::color::Color::WHITE };
+        let ink = if c.dark { mybar_core::color::rgb(0x111114) } else { mybar_core::color::Color::WHITE };
         ui.p.icon(if playing { g::PAUSE } else { g::PLAY }, k, 14.0, ink);
         ui.spot(k, if playing { tr("Pause") } else { tr("Play") }, 16.0, Act::Media(cmd));
     }
@@ -482,7 +482,7 @@ mod tests {
     }
     #[test]
     fn the_rest_is_one_for_each_other_app_that_has_something() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let look = mybar_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         st.players = vec![player(1, "A", "one"), player(2, "B", "two"), player(3, "B", "three"), player(4, "C", ""), player(5, "D", "four")];
         let keys = |st: &State| others(st).iter().map(|p| p.key).collect::<Vec<_>>();
@@ -507,8 +507,8 @@ mod tests {
     }
     #[test]
     fn songs_that_have_come_are_no_longer_ahead() {
-        use smooth_platform::spotify::Next;
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        use mybar_platform::spotify::Next;
+        let look = mybar_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         let track = |app: &str, title: &str| Track {
             app: app.into(),
@@ -526,7 +526,7 @@ mod tests {
             shuffle: None,
             repeat: None,
         };
-        let song = |t: &str| Next { song: smooth_core::spotify::Song { title: t.into(), ..Default::default() }, cover: None };
+        let song = |t: &str| Next { song: mybar_core::spotify::Song { title: t.into(), ..Default::default() }, cover: None };
         st.follow(["b", "c", "c", "d"].map(song).into());
         let left = |st: &State| ahead(st, st.track.as_ref().unwrap()).iter().map(|(u, n)| (u.next.song.title.clone(), *n)).collect::<Vec<_>>();
         st.track = Some(track("Spotify.exe", "a"));

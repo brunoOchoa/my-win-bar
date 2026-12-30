@@ -1,17 +1,17 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
-use smooth_core::agents::Agent;
-use smooth_core::color::Color;
-use smooth_core::date::{self, Date};
-use smooth_core::feeds::{self, Town, Weather};
-use smooth_core::i18n::tr;
-use smooth_core::ics::{self, Event};
-use smooth_core::removal::Remove;
-use smooth_core::stash::{is_shot, Picture, StashKind};
-use smooth_core::usage::{self, Plan};
-use smooth_platform as os;
-use smooth_platform::image::Pixels;
-use smooth_platform::util::{data_dir, hwnd, thread, to_local};
-use smooth_platform::Post;
+use mybar_core::agents::Agent;
+use mybar_core::color::Color;
+use mybar_core::date::{self, Date};
+use mybar_core::feeds::{self, Town, Weather};
+use mybar_core::i18n::tr;
+use mybar_core::ics::{self, Event};
+use mybar_core::removal::Remove;
+use mybar_core::stash::{is_shot, Picture, StashKind};
+use mybar_core::usage::{self, Plan};
+use mybar_platform as os;
+use mybar_platform::image::Pixels;
+use mybar_platform::util::{data_dir, hwnd, thread, to_local};
+use mybar_platform::Post;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
@@ -29,9 +29,9 @@ pub enum Msg {
     Poster(String, Option<os::image::Pixels>),
     /// So many bytes of memory have become free.
     Freed(u64),
-    Sessions(Vec<smooth_core::claude::Session>, Vec<String>),
+    Sessions(Vec<mybar_core::claude::Session>, Vec<String>),
     /// What they have done, those of whom something new is known.
-    Trails(Vec<(String, smooth_core::trail::Trail)>),
+    Trails(Vec<(String, mybar_core::trail::Trail)>),
     Key(os::keys::Key),
     Track(Option<os::media::Track>),
     Players(Vec<os::media::Player>),
@@ -58,7 +58,7 @@ pub enum Msg {
     /// Installed apps changed on this computer.
     AppsChanged,
     /// What is pinned to the Windows taskbar.
-    Pins(Vec<smooth_core::tasks::Shortcut>),
+    Pins(Vec<mybar_core::tasks::Shortcut>),
     Name(String, String),
     Recent(Vec<(String, String)>),
     Files(String, Vec<os::files::Hit>),
@@ -191,7 +191,7 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
             let what = if shot { tr("Screenshot") } else { tr("Picture") };
             let path = own.join(format!("{what} {}.png", date::stamp(os::util::local_now())));
             match png {
-                Some(b) => smooth_core::store::write_atomic(&path, b).ok()?,
+                Some(b) => mybar_core::store::write_atomic(&path, b).ok()?,
                 None => os::image::save_png(&path, p).ok()?,
             }
             path
@@ -251,7 +251,7 @@ pub fn apps(link: &Link) {
         let mut v = os::apps::installed();
         for g in os::apps::steam() {
             // Keep the Start shortcut and let the manifest supply the game folder.
-            if let Some(a) = v.iter_mut().find(|a| smooth_core::tasks::same_steam_game(&a.id, &a.name, &g.id, &g.name)) {
+            if let Some(a) = v.iter_mut().find(|a| mybar_core::tasks::same_steam_game(&a.id, &a.name, &g.id, &g.name)) {
                 if a.id == g.id && a.place.is_empty() {
                     a.place = g.place;
                 }
@@ -259,7 +259,7 @@ pub fn apps(link: &Link) {
                 v.push(g);
             }
         }
-        v.sort_by_key(|a| a.name.chars().flat_map(|c| smooth_core::search::fold(c).to_lowercase()).collect::<String>());
+        v.sort_by_key(|a| a.name.chars().flat_map(|c| mybar_core::search::fold(c).to_lowercase()).collect::<String>());
         // A newer scan has started in the meantime.
         if APPS.load(SeqCst) == turn {
             link.send(Msg::Apps(v));
@@ -337,7 +337,7 @@ pub fn poster(link: &Link, name: String, series: bool) {
     thread("poster", move || {
         let find = || {
             let kind = if series { "series" } else { "movie" };
-            let list = os::web::get(&format!("https://v3-cinemeta.strem.io/catalog/{kind}/top/search={}.json", smooth_core::search::encode(&name))).ok()?;
+            let list = os::web::get(&format!("https://v3-cinemeta.strem.io/catalog/{kind}/top/search={}.json", mybar_core::search::encode(&name))).ok()?;
             let b = os::web::fetch(&feeds::poster(&list, &name)?, 4 << 20, |_| {}).ok()?;
             os::image::decode(&b, 600).ok().map(square)
         };
@@ -363,8 +363,8 @@ pub fn weather(link: &Link, t: &Town) {
 }
 pub fn towns(link: &Link, name: &str) {
     // It knows `zh`, but not `zh-tw`.
-    let lang = smooth_core::i18n::language_code().split('-').next().unwrap_or("en");
-    let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=6&language={lang}&name={}", smooth_core::search::encode(name));
+    let lang = mybar_core::i18n::language_code().split('-').next().unwrap_or("en");
+    let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=6&language={lang}&name={}", mybar_core::search::encode(name));
     let link = link.clone();
     thread("towns", move || link.send(Msg::Towns(os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default())));
 }
@@ -380,7 +380,7 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
             let copy = dir.join(format!("{:016x}.ics", hash(u)));
             let text = match os::web::get(u) {
                 Ok(t) if t.contains("BEGIN:VCALENDAR") => {
-                    let _ = smooth_core::store::write_atomic(&copy, t.as_bytes());
+                    let _ = mybar_core::store::write_atomic(&copy, t.as_bytes());
                     t
                 }
                 _ => std::fs::read_to_string(&copy).unwrap_or_default(),
@@ -425,7 +425,7 @@ pub fn claude_picked(key: &str) -> PathBuf {
 }
 #[derive(Clone, Default)]
 pub struct Heard {
-    pub said: HashMap<String, (smooth_core::claude::News, i64)>,
+    pub said: HashMap<String, (mybar_core::claude::News, i64)>,
     /// How many tokens each model can keep in mind.
     pub windows: HashMap<String, u64>,
     /// What the user took off the list, and when.
@@ -448,7 +448,7 @@ fn conversation(id: &str, told: &str) -> Option<Read> {
         return Some(r.clone());
     }
     // An answer with a picture before it may be far from the end.
-    let context = [1 << 18, 1 << 23].iter().find_map(|n| smooth_core::claude::context(&tail(&path, *n)?));
+    let context = [1 << 18, 1 << 23].iter().find_map(|n| mybar_core::claude::context(&tail(&path, *n)?));
     let r = (path, written, context);
     seen.insert(id.into(), r.clone());
     Some(r)
@@ -463,7 +463,7 @@ pub fn tail(p: &std::path::Path, most: u64) -> Option<String> {
     Some(String::from_utf8_lossy(&b).into_owned())
 }
 /// The sessions of Claude Code that are open now.
-pub fn sessions(heard: &Heard) -> Vec<smooth_core::claude::Session> {
+pub fn sessions(heard: &Heard) -> Vec<mybar_core::claude::Session> {
     let mut all = crate::install::claude_sessions();
     if all.is_empty() {
         return all;
@@ -483,19 +483,19 @@ pub fn sessions(heard: &Heard) -> Vec<smooth_core::claude::Session> {
         s.context = file.and_then(|f| f.2).map(|(model, n)| {
             s.model = model.clone();
             let window = heard.windows.get(&model).copied().filter(|w| *w >= n);
-            (n, window.map_or(0, |w| smooth_core::claude::room(&model, w, n, &settings)))
+            (n, window.map_or(0, |w| mybar_core::claude::room(&model, w, n, &settings)))
         });
     }
     let now = os::util::now();
     all.retain(|s| s.counts(now, heard.gone.get(&s.id).copied()));
-    smooth_core::claude::order(&mut all);
+    mybar_core::claude::order(&mut all);
     all
 }
 /// The keys of the questions that have been answered elsewhere.
 fn answered(heard: &Heard) -> Vec<String> {
-    let over = |n: &smooth_core::claude::News, at: i64| {
+    let over = |n: &mybar_core::claude::News, at: i64| {
         let (ask, path) = (n.ask.as_ref()?, std::path::Path::new(&n.transcript));
-        let known = age(path)? >= at - 1 && smooth_core::claude::settled(&tail(path, 1 << 20)?, ask, at);
+        let known = age(path)? >= at - 1 && mybar_core::claude::settled(&tail(path, 1 << 20)?, ask, at);
         known.then(|| ask.key.clone())
     };
     heard.said.values().filter_map(|(n, at)| over(n, *at)).collect()
@@ -509,7 +509,7 @@ pub fn look_for_sessions(link: &Link, heard: &Heard) {
 }
 /// Read on where the last look at these conversations ended.
 pub fn look_at_trails(link: &Link, of: Vec<(String, String)>) {
-    use smooth_core::trail::Trail;
+    use mybar_core::trail::Trail;
     /// A conversation, how far it has been read, and what is known of it.
     type Known = HashMap<String, (PathBuf, u64, Trail)>;
     static KNOWN: std::sync::Mutex<Option<Known>> = std::sync::Mutex::new(None);
@@ -584,12 +584,12 @@ pub fn agents(link: &Link) {
     let link = link.clone();
     thread("agents", move || {
         let rows = os::agents::root().and_then(|r| os::agents::read(&r));
-        link.send(Msg::Agents(rows.map(|r| smooth_core::agents::agents(&r))));
+        link.send(Msg::Agents(rows.map(|r| mybar_core::agents::agents(&r))));
     });
 }
 /// Reads the limits the tools left on this computer, and whatever else the settings name.
 /// `watched`: somebody looks at them.
-pub fn limits(link: &Link, cfg: &smooth_core::config::Ai, watched: bool) {
+pub fn limits(link: &Link, cfg: &mybar_core::config::Ai, watched: bool) {
     let (link, cfg) = (link.clone(), cfg.clone());
     thread("limits", move || {
         read_limits(&link, &cfg);
@@ -618,7 +618,7 @@ fn claude_asks(watched: bool) -> bool {
     if known < if watched { 290 } else { 1790 } {
         return false;
     }
-    let busy = || sessions(&Heard::default()).iter().any(|s| s.phase == smooth_core::agents::Phase::Working || os::util::now() - s.since < 600);
+    let busy = || sessions(&Heard::default()).iter().any(|s| s.phase == mybar_core::agents::Phase::Working || os::util::now() - s.since < 600);
     if !watched && !busy() {
         return false;
     }
@@ -632,7 +632,7 @@ fn claude_asks(watched: bool) -> bool {
     });
     done == Some(true)
 }
-fn read_limits(link: &Link, cfg: &smooth_core::config::Ai) {
+fn read_limits(link: &Link, cfg: &mybar_core::config::Ai) {
     {
         let f = claude_file();
         let app = claude_app_file();
@@ -742,7 +742,7 @@ pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i
     let link = link.clone();
     thread("wallpaper", move || {
         let small = os::wallpaper::pixels(&os::wallpaper::current(main.0, main.1), 320, 180);
-        let accent = smooth_core::color::accent(&small.rgba());
+        let accent = mybar_core::color::accent(&small.rgba());
         let blurred = screens
             .into_iter()
             .map(|(id, x, y, w, h)| {

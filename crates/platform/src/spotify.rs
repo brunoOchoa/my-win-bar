@@ -2,7 +2,7 @@
 //! It is asked when somebody looks, never on a clock.
 use crate::image::Pixels;
 use crate::{util, web, Post};
-use smooth_core::spotify::{self as talk, Back, Song, Tokens};
+use mybar_core::spotify::{self as talk, Back, Song, Tokens};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
@@ -69,7 +69,7 @@ fn load() -> Option<(String, String)> {
 }
 fn save(client: &str, refresh: &str) {
     if let Some(b) = util::lock(format!("{client}\n{refresh}").as_bytes()) {
-        let _ = smooth_core::store::write_atomic(&kept(), &b);
+        let _ = mybar_core::store::write_atomic(&kept(), &b);
     }
 }
 
@@ -309,7 +309,7 @@ fn answer(s: &mut TcpStream, words: Option<&str>) {
 mod tests {
     use super::*;
 
-    /// Asks the real server with an app that does not exist: `cargo test -p smooth-platform -- --ignored turned_away`
+    /// Asks the real server with an app that does not exist: `cargo test -p mybar-platform -- --ignored turned_away`
     #[test]
     #[ignore]
     fn a_made_up_app_is_turned_away() {

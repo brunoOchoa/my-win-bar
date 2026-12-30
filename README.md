@@ -1,11 +1,11 @@
-# Barra (nome provisório)
+# myBar
 
 Uma barra para o Windows 11 no lugar da barra de tarefas. Ela é feita de partes separadas e arredondadas,
 e os painéis saem delas como gotas de vidro.
 
 ![A barra, em duas linhas para caber aqui](docs/images/barra.webp)
 
-> **Em desenvolvimento.** O programa ainda se chama `smooth`, o nome do projeto em que se baseia.
+> **Em desenvolvimento.** Baseado no [Smooth](#origem-e-licença).
 
 [O que ela faz](#o-que-ela-faz) · [Instalar](#instalar) · [Usar](#usar) · [Configurar](#configurar) · [Desenvolver](#desenvolver)
 

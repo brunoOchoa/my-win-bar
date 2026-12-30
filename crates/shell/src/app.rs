@@ -9,22 +9,22 @@ use crate::surface::{Place, Poke, LEAP};
 use crate::update::Answer;
 use crate::views::topic;
 use crate::win::{self, Call, Ev};
-use smooth_compose::{Bitmap, Gfx};
-use smooth_core::agents::{Agent, Phase};
-use smooth_core::color::{Color, Palette, Skin};
-use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
-use smooth_core::edit::TextBox;
-use smooth_core::i18n::tr;
-use smooth_core::presence::Presence;
-use smooth_core::release::{Memory, News, Version};
-use smooth_core::stash::StashKind;
-use smooth_core::store::{self, KeptTimer};
-use smooth_core::tray_menu::{self, Foreground, MenuFocus};
-use smooth_core::usage::{self, Turn};
-use smooth_core::{rect, Rect};
-use smooth_motion::{Motion, Speed, Style};
-use smooth_platform as os;
-use smooth_platform::{audio, keys, media, net, notify, power, spotify, taskbar, tray, util, wins};
+use mybar_compose::{Bitmap, Gfx};
+use mybar_core::agents::{Agent, Phase};
+use mybar_core::color::{Color, Palette, Skin};
+use mybar_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
+use mybar_core::edit::TextBox;
+use mybar_core::i18n::tr;
+use mybar_core::presence::Presence;
+use mybar_core::release::{Memory, News, Version};
+use mybar_core::stash::StashKind;
+use mybar_core::store::{self, KeptTimer};
+use mybar_core::tray_menu::{self, Foreground, MenuFocus};
+use mybar_core::usage::{self, Turn};
+use mybar_core::{rect, Rect};
+use mybar_motion::{Motion, Speed, Style};
+use mybar_platform as os;
+use mybar_platform::{audio, keys, media, net, notify, power, spotify, taskbar, tray, util, wins};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -244,9 +244,9 @@ pub struct App {
     // What was copied; see `clips`.
     pub pasting: Option<crate::clips::Pasting>,
     pub flight: Option<crate::clips::Flight>,
-    pub shots: smooth_core::stash::ShotOffers,
+    pub shots: mybar_core::stash::ShotOffers,
     /// What Windows shows the volume in, and whether the pill does it instead.
-    bubble: (isize, smooth_core::bubble::Bubble),
+    bubble: (isize, mybar_core::bubble::Bubble),
     /// The last version of a screenshot that is being drawn on.
     pub sketch: Option<u64>,
     /// What is being dragged into another program.
@@ -762,7 +762,7 @@ impl App {
                 self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
             }
             Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
-                let now = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::stamp(&r));
+                let now = mybar_platform::agents::root().and_then(|r| mybar_platform::agents::stamp(&r));
                 if now != self.agents_at {
                     self.agents_at = now;
                     jobs::agents(&self.link);
@@ -1018,7 +1018,7 @@ impl App {
                 match new {
                     Some(p) => {
                         if !st.cover.as_ref().is_some_and(|c| std::sync::Arc::ptr_eq(&c.0, &p)) {
-                            let tint = smooth_core::color::accent(&p.rgba());
+                            let tint = mybar_core::color::accent(&p.rgba());
                             st.cover = Some((p.clone(), Bitmap::new(p.w, p.h, p.bgra.clone()), tint));
                         }
                     }
@@ -1341,7 +1341,7 @@ impl App {
             Msg::Wallpaper(small, accent, blurred) => {
                 st.wallpaper = Some(Bitmap::new(small.w, small.h, small.bgra));
                 self.walls = blurred.into_iter().map(|(id, p)| (id, Bitmap::new(p.w, p.h, p.bgra))).collect();
-                let accent = accent.unwrap_or(smooth_core::color::rgb(0x7aa2f7));
+                let accent = accent.unwrap_or(mybar_core::color::rgb(0x7aa2f7));
                 let glass = !self.walls.is_empty();
                 if accent != st.accent || glass {
                     st.accent = accent;
@@ -1366,9 +1366,9 @@ impl App {
     /// Everything about how it looks: language, colours, motion.
     pub fn look(&mut self) {
         let (cfg, sys) = (&self.st.cfg, self.st.look);
-        smooth_core::i18n::set_language(smooth_core::i18n::resolve(&cfg.general.language, sys.language));
-        smooth_core::i18n::set_typed(&util::typed_languages());
-        self.gfx.shared.set_locale(smooth_core::i18n::tag());
+        mybar_core::i18n::set_language(mybar_core::i18n::resolve(&cfg.general.language, sys.language));
+        mybar_core::i18n::set_typed(&util::typed_languages());
+        self.gfx.shared.set_locale(mybar_core::i18n::tag());
         let skin = match cfg.look.theme {
             Theme::Liquid => Skin::Liquid,
             Theme::Dark => Skin::Smoke,
@@ -1376,7 +1376,7 @@ impl App {
             Theme::Light => Skin::Light,
         };
         let accent = match cfg.look.accent.as_str() {
-            "windows" => sys.accent.map(|c| smooth_core::color::readable(smooth_core::color::rgb(c))),
+            "windows" => sys.accent.map(|c| mybar_core::color::readable(mybar_core::color::rgb(c))),
             c => Color::parse(c),
         };
         let accent = accent.unwrap_or(self.st.accent);
@@ -1585,7 +1585,7 @@ impl App {
     fn mend_pins(&mut self) {
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
-        let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps);
+        let mend = |v: &[String]| mybar_core::tasks::mend(v, &st.shortcuts, &apps);
         let (bar, start) = (st.cfg.bar.pins.as_deref().map(mend), st.cfg.bar.start_pins.as_deref().map(mend));
         st.taskbar_pins = mend(&st.taskbar_pins);
         self.set(|c| (c.bar.pins, c.bar.start_pins) = (bar, start));
@@ -1598,8 +1598,8 @@ impl App {
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let mut owner = HashMap::new();
         for w in &list {
-            let own = smooth_core::tasks::own_shortcut(&w.aumid, &st.shortcuts, &apps).map(str::to_string);
-            let app = || smooth_core::tasks::match_app(&w.aumid, &w.exe, &apps).map(|i| st.apps[i].id.clone());
+            let own = mybar_core::tasks::own_shortcut(&w.aumid, &st.shortcuts, &apps).map(str::to_string);
+            let app = || mybar_core::tasks::match_app(&w.aumid, &w.exe, &apps).map(|i| st.apps[i].id.clone());
             let id = own.or_else(app).unwrap_or_else(|| {
                 // A pinned program that is not in the app list goes by its path.
                 if !w.exe.is_empty() {
@@ -1615,17 +1615,17 @@ impl App {
         if st.cfg.bar.pins.is_none() && self.pins_were != pins {
             // The taskbar's pins arrive after the first look at the windows, and again with better ids. An arrangement
             // of one's own is in the settings.
-            smooth_core::tasks::pins_first(&mut st.order, &pins);
+            mybar_core::tasks::pins_first(&mut st.order, &pins);
             self.pins_were.clone_from(&pins);
         }
-        let tasks = smooth_core::tasks::arrange(&mut st.order, &pins, &pairs, &st.cfg.bar.hidden_apps);
+        let tasks = mybar_core::tasks::arrange(&mut st.order, &pins, &pairs, &st.cfg.bar.hidden_apps);
         for id in owner.values() {
             if id.contains(":\\") && !st.apps.iter().any(|a| a.id == *id) && !st.names.contains_key(id) {
                 st.names.insert(id.clone(), util::file_stem(id));
                 jobs::describe(&self.link, id.clone());
             }
         }
-        for t in smooth_core::tasks::opened(&st.tasks, &tasks).filter(|t| t.id.contains(":\\") && st.icons.borrow().contains_key(&t.id)) {
+        for t in mybar_core::tasks::opened(&st.tasks, &tasks).filter(|t| t.id.contains(":\\") && st.icons.borrow().contains_key(&t.id)) {
             // Its picture was looked for while there was no window to ask.
             self.to.loader.load(t.id.clone(), t.windows.first().copied());
         }
@@ -2099,7 +2099,7 @@ impl App {
             return;
         }
         if self.st.cfg.alerts.codes {
-            if let Some(d) = smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
+            if let Some(d) = mybar_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
                 let from = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
                 self.keep(StashKind::Code { code: d.clone(), from: from.clone() });
                 self.st.code = Some(Code { digits: d, from, copied: false, until: Instant::now() + CODE });
@@ -2122,10 +2122,10 @@ impl App {
     fn poster(&mut self) {
         let st = &mut self.st;
         let Some(t) = st.track.clone().filter(|t| t.cover.is_none() && t.app.to_lowercase().contains("stremio")) else { return };
-        let (name, series) = smooth_core::feeds::show(&t.title);
+        let (name, series) = mybar_core::feeds::show(&t.title);
         match &st.poster {
             Some((n, Some(p))) if *n == name => {
-                let tint = smooth_core::color::accent(&p.rgba());
+                let tint = mybar_core::color::accent(&p.rgba());
                 let p = p.clone();
                 st.cover = Some((p.clone(), Bitmap::new(p.w, p.h, p.bgra.clone()), tint));
                 st.keep_art(&t.app, &t.title, Some(&p));
@@ -2143,7 +2143,7 @@ impl App {
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
-        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
+        let n = notify::Note { id: 0, app: mybar_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
         self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
@@ -2260,7 +2260,7 @@ impl App {
                 match t {
                     Turn::NearlyOut if w.resets_at > now => self.say(
                         &format!("{name}: {}", tr("limit nearly used up")),
-                        &format!("{what}: {}, {}", limit(w.used), tr("resets in {}").replace("{}", &smooth_core::i18n::span(w.resets_at - now))),
+                        &format!("{what}: {}, {}", limit(w.used), tr("resets in {}").replace("{}", &mybar_core::i18n::span(w.resets_at - now))),
                     ),
                     Turn::NearlyOut => self.say(&format!("{name}: {}", tr("limit nearly used up")), &format!("{what}: {}", limit(w.used))),
                     Turn::Fresh => self.say(&format!("{name}: {}", tr("limit is back")), &what),
@@ -2273,7 +2273,7 @@ impl App {
         let was = std::mem::replace(&mut self.st.agents, now);
         self.dirty |= topic::APPS | topic::PILL;
         let (Some(was), Some(now)) = (was, &self.st.agents) else { return };
-        let mut news = smooth_core::agents::news(&was, now);
+        let mut news = mybar_core::agents::news(&was, now);
         news.retain(|a| a.phase.wanted(self.st.cfg.alerts.agents));
         let Some(a) = news.into_iter().max_by_key(|a| (a.phase.waits(), a.phase == Phase::Failed)).cloned() else { return };
         let app = self.st.t3().map_or(String::new(), |a| a.id.clone());
@@ -2293,7 +2293,7 @@ impl App {
         let mut files: Vec<_> = dir.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
         files.sort();
         for f in files {
-            let news = std::fs::read_to_string(&f).ok().and_then(|t| smooth_core::claude::News::from_json(&t));
+            let news = std::fs::read_to_string(&f).ok().and_then(|t| mybar_core::claude::News::from_json(&t));
             let _ = std::fs::remove_file(f);
             if let Some(n) = news {
                 self.session(n);
@@ -2328,7 +2328,7 @@ impl App {
         self.dirty |= topic::LIMITS;
         self.after(Tick::Trails, 1000);
     }
-    fn session(&mut self, n: smooth_core::claude::News) {
+    fn session(&mut self, n: mybar_core::claude::News) {
         self.dirty |= topic::NOTES;
         if n.window > 0 && !n.model.is_empty() && self.heard.windows.insert(n.model.clone(), n.window) != Some(n.window) {
             let _ = store::save(&jobs::claude_models(), &self.heard.windows);
@@ -2376,7 +2376,7 @@ impl App {
         }
     }
     /// The news, where they can be seen.
-    fn spread(&mut self, n: smooth_core::claude::News, looking: bool) {
+    fn spread(&mut self, n: mybar_core::claude::News, looking: bool) {
         if !n.phase.wanted(self.st.cfg.alerts.claude) || looking || self.quiet() || !self.st.cfg.alerts.in_pill {
             self.let_be(&n);
             return;
@@ -2405,7 +2405,7 @@ impl App {
     }
     /// Open the panel of the AI part of the bar for this news, without the keyboard, for a moment. `false` when it would be in the
     /// way of something, or there is nowhere to open it: then a card has to do.
-    fn tell(&mut self, n: &smooth_core::claude::News) -> bool {
+    fn tell(&mut self, n: &mybar_core::claude::News) -> bool {
         let what = What::Widget(Island::Ai);
         // Where the pointer is, or else on any screen that has the bar.
         let here = self.here();
@@ -2434,7 +2434,7 @@ impl App {
         }
     }
     /// Nobody will answer from here, so a terminal need not wait. The Claude app asks anyway.
-    pub fn let_be(&self, n: &smooth_core::claude::News) {
+    pub fn let_be(&self, n: &mybar_core::claude::News) {
         if let Some(a) = n.ask.as_ref().filter(|_| n.host.is_empty() || self.st.cfg.alerts.claude == Agents::Off) {
             util::answer(&a.key, None);
         }
@@ -2457,14 +2457,14 @@ impl App {
         }
     }
     /// Something was chosen. Once all questions have an answer, it goes to the session.
-    pub fn pick(&mut self, key: &str, how: impl FnOnce(&mut smooth_core::claude::Picks, &smooth_core::claude::Ask) -> bool, at: crate::acts::At) {
+    pub fn pick(&mut self, key: &str, how: impl FnOnce(&mut mybar_core::claude::Picks, &mybar_core::claude::Ask) -> bool, at: crate::acts::At) {
         let found = self.heard.said.values().find_map(|(n, _)| Some((n.session.clone(), n.ask.clone().filter(|a| a.key == key)?)));
         let Some((session, ask)) = found else { return };
         // The second half of a double click would answer the next question, too.
         if self.asked.get(&session).is_some_and(|t| t.elapsed() < Duration::from_millis(400)) {
             return;
         }
-        let mut picks = self.st.picks.take().filter(|p| p.key == key).unwrap_or_else(|| smooth_core::claude::Picks::new(&ask));
+        let mut picks = self.st.picks.take().filter(|p| p.key == key).unwrap_or_else(|| mybar_core::claude::Picks::new(&ask));
         let was = picks.at;
         let all = how(&mut picks, &ask);
         self.dirty |= topic::NOTES | topic::LIMITS;
@@ -2487,7 +2487,7 @@ impl App {
     }
     /// Tell a session whether it may. `false` when nobody waited for that any more.
     pub fn answer(&mut self, key: &str, yes: bool, at: crate::acts::At) -> bool {
-        let asks = |n: &smooth_core::claude::News| n.ask.as_ref().is_some_and(|a| a.key == key);
+        let asks = |n: &mybar_core::claude::News| n.ask.as_ref().is_some_and(|a| a.key == key);
         let Some(n) = self.heard.said.values().map(|n| &n.0).find(|n| asks(n)).cloned() else { return false };
         // A click that was meant for something else, just before this came.
         if self.asked.get(&n.session).is_some_and(|t| t.elapsed() < Duration::from_millis(700)) {
@@ -2548,8 +2548,8 @@ impl App {
         self.after(Tick::Clean, 40_000);
         let own = own.to_string();
         match news {
-            Some(News::Updated) => self.say_update(&tr("Smooth is now {}").replace("{}", &own), tr("Click to see what is new")),
-            Some(News::Failed(v)) => self.say_update(&tr("Smooth {} did not start").replace("{}", &v), &tr("So this is {} again").replace("{}", &own)),
+            Some(News::Updated) => self.say_update(&tr("myBar is now {}").replace("{}", &own), tr("Click to see what is new")),
+            Some(News::Failed(v)) => self.say_update(&tr("myBar {} did not start").replace("{}", &v), &tr("So this is {} again").replace("{}", &own)),
             None => {}
         }
     }
@@ -2594,7 +2594,7 @@ impl App {
             if looking {
                 return;
             }
-            self.say_update(&tr("Smooth {} is here").replace("{}", &v.to_string()), tr("Click to see what is new"));
+            self.say_update(&tr("myBar {} is here").replace("{}", &v.to_string()), tr("Click to see what is new"));
         }
     }
     /// A timer goes on in the next copy.
@@ -2610,7 +2610,7 @@ impl App {
         unsafe {
             let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK);
         }
-        let len = smooth_core::i18n::exact(t.total);
+        let len = mybar_core::i18n::exact(t.total);
         self.say(if t.focus { tr("Focus is over") } else { tr("Time is up") }, &len);
         self.dirty |= topic::TIMER;
     }
@@ -2755,10 +2755,10 @@ impl App {
     }
 }
 
-/// Whether Smooth should step aside for a game.
+/// Whether myBar should step aside for a game.
 /// While already stepped aside, keep hands off as long as a native Windows shell overlay (Start
 /// menu, Search, Task View) holds foreground focus so a second `Win` press closes the native menu
-/// instead of opening Smooth's bar and Start menu underneath it.
+/// instead of opening myBar's bar and Start menu underneath it.
 fn step_aside_game(enabled: bool, was_game: bool, covered: bool, front_is_game: bool, front_is_shell_overlay: bool) -> bool {
     enabled && (covered && front_is_game || was_game && front_is_shell_overlay)
 }

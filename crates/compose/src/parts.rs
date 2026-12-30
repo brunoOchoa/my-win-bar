@@ -3,9 +3,9 @@
 use crate::gfx::{Gfx, Layer};
 use crate::glass::{fade, go, put, scale, span, ui_color};
 use crate::painter::TextStyle;
-use smooth_motion::Spring;
-use smooth_shapes::color::Color;
-use smooth_shapes::{rect, Rect};
+use mybar_motion::Spring;
+use mybar_shapes::color::Color;
+use mybar_shapes::{rect, Rect};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -146,7 +146,7 @@ impl Bead {
             dot.SetRadius(v2(wide / 2.0, wide / 2.0))?;
             c.CreateSpriteShapeWithGeometry(&dot)?
         } else {
-            c.CreateSpriteShapeWithGeometry(&c.CreatePathGeometryWithPath(&crate::goo::path(gfx, &[smooth_goo::bead(wide / 2.0, line.h / 2.0)])?)?)?
+            c.CreateSpriteShapeWithGeometry(&c.CreatePathGeometryWithPath(&crate::goo::path(gfx, &[mybar_goo::bead(wide / 2.0, line.h / 2.0)])?)?)?
         };
         let eye = c.CreateEllipseGeometry()?;
         eye.SetRadius(v2(wide * 0.18, wide * 0.18))?;

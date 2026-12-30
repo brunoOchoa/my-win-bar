@@ -6,18 +6,18 @@ use crate::surface::{px, Cx, Place, Surface};
 use crate::ui::{Ctx, Spot};
 use crate::views;
 use crate::win;
-use smooth_compose::goo::{Cling, Pool};
-use smooth_compose::parts::{Frame, Lens};
-use smooth_compose::play::{Away, Carrier, Held, Touch};
-use smooth_compose::reel::{Card, Look};
-use smooth_compose::{Backdrop, Behind, Below, Bitmap, Gfx, Glass, GlassStyle, Layer, Reel, Shape, Thumbs};
-use smooth_core::color::Color;
-use smooth_core::config::{Edge, Island};
-use smooth_core::{rect, Rect};
-use smooth_motion::Motion;
-use smooth_platform::taskbar::Strip;
-use smooth_platform::util::Monitor;
-use smooth_platform::wins::Landing;
+use mybar_compose::goo::{Cling, Pool};
+use mybar_compose::parts::{Frame, Lens};
+use mybar_compose::play::{Away, Carrier, Held, Touch};
+use mybar_compose::reel::{Card, Look};
+use mybar_compose::{Backdrop, Behind, Below, Bitmap, Gfx, Glass, GlassStyle, Layer, Reel, Shape, Thumbs};
+use mybar_core::color::Color;
+use mybar_core::config::{Edge, Island};
+use mybar_core::{rect, Rect};
+use mybar_motion::Motion;
+use mybar_platform::taskbar::Strip;
+use mybar_platform::util::Monitor;
+use mybar_platform::wins::Landing;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -227,7 +227,7 @@ impl Overlay {
         let scale = m.scale * st.cfg.general.size.factor();
         let c = &gfx.compositor;
         // Not the topmost layer: live pictures of windows go above it.
-        let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(smooth_platform::util::hwnd(show), false)? };
+        let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(mybar_platform::util::hwnd(show), false)? };
         let root = c.CreateContainerVisual()?;
         target.SetRoot(&root)?;
         let (bars, panels) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
@@ -355,7 +355,7 @@ impl Overlay {
         }
         let height = (layout::STRIP * self.scale).round() as i32;
         let top = st.cfg.bar.edge == Edge::Top;
-        if smooth_platform::taskbar::work_area(self.m.id).is_some_and(|w| smooth_platform::taskbar::strip_uncovered(w, &self.m, top, height)) {
+        if mybar_platform::taskbar::work_area(self.m.id).is_some_and(|w| mybar_platform::taskbar::strip_uncovered(w, &self.m, top, height)) {
             self.reserve(st, true);
         }
     }
@@ -560,14 +560,14 @@ impl Overlay {
             let r = r.offset(-x, -y);
             glass.iter().any(|g| r.x < g.right() && r.right() > g.x && r.y < g.bottom() && r.bottom() > g.y)
         };
-        let list = smooth_platform::wins::below(self.show, screen).into_iter().chain(self.over.map(|(h, at)| (h, at, 1.0))).filter(|w| under(&w.1));
+        let list = mybar_platform::wins::below(self.show, screen).into_iter().chain(self.over.map(|(h, at)| (h, at, 1.0))).filter(|w| under(&w.1));
         let list: Vec<Below> = list.map(|(hwnd, r, alpha)| Below { hwnd, at: ((r.x - x) as i32, (r.y - y) as i32), size: (r.w as i32, r.h as i32), alpha }).collect();
         b.set(&list);
     }
 
     /// The messages that have just come, on top of each other or spread out from the pill.
     fn pile(&mut self, st: &State, motion: Motion, pill: Option<Rect>, covered: bool, pulled: Option<(u32, f32)>, dirty: u32) -> Result<()> {
-        use smooth_core::stack;
+        use mybar_core::stack;
         let up = st.cfg.bar.edge == Edge::Bottom;
         let pill = pill.filter(|_| st.stack.monitor == self.m.id);
         let places = pill.map_or(vec![], |p| stack::places(&st.stack.cards.iter().map(|c| crate::views::card_height(st, c.0)).collect::<Vec<_>>(), st.stack.open, p, up, (self.ctx.w, layout::MARGIN)));
@@ -584,7 +584,7 @@ impl Overlay {
                 Some(k) => {
                     let mut s = old.remove(k).1;
                     // The further from the pill, the later it is there.
-                    let spring = motion.follow().map(|s| smooth_motion::Spring::new(s.omega * (1.0 - 0.09 * i as f32), s.zeta));
+                    let spring = motion.follow().map(|s| mybar_motion::Spring::new(s.omega * (1.0 - 0.09 * i as f32), s.zeta));
                     let spring = if dx.is_some() { None } else { spring };
                     let moved = s.rect != at;
                     s.update(&cx, &self.style, &what, at, dirty, spring)?;
@@ -859,7 +859,7 @@ impl Overlay {
             v.extend(s.page.out.spots.iter().map(|p| px(p.r.offset(s.rect.x, s.rect.y), k)).map(|r| (r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (18.0 * k) as i32)));
         }
         if v != self.region {
-            let bounds = smooth_core::layout::input_bounds(&v, self.m.w, self.m.h);
+            let bounds = mybar_core::layout::input_bounds(&v, self.m.w, self.m.h);
             if bounds != self.input_bounds {
                 win::place(self.input, self.m.x + bounds.0, self.m.y + bounds.1, bounds.2, bounds.3);
                 self.input_bounds = bounds;
@@ -1151,7 +1151,7 @@ impl Overlay {
         let h = w * to.h / to.w;
         let on = |at: i32, size: f32, all: i32| (at as f32 - size / 2.0).clamp(12.0 * k, (all as f32 - size - 12.0 * k).max(12.0 * k));
         let from = rect(on(at.0 - self.m.x, w, self.m.w), on(at.1 - self.m.y, h, self.m.h), w, h);
-        let v = smooth_compose::play::fly(&self.gfx, b, k, from, to, views::bar::SHOT_ROUND * k, f.fresh, time).ok()?;
+        let v = mybar_compose::play::fly(&self.gfx, b, k, from, to, views::bar::SHOT_ROUND * k, f.fresh, time).ok()?;
         self.panels.Children().and_then(|c| c.InsertAtTop(&v)).ok()?;
         self.shot_flight = Some(v);
         Some(time)
@@ -1295,7 +1295,7 @@ mod tests {
     }
     #[test]
     fn floating_panels_leave_their_islands_in_place() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let look = mybar_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         for floating in [false, true, false] {
             st.cfg.bar.floating_panels = floating;

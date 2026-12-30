@@ -1,11 +1,11 @@
 //! Alt+Tab: the windows themselves go round in front of the desktop. What is drawn here is only the pill below
-//! them, which says what is in front; the pictures belong to `smooth_compose::reel`.
+//! them, which says what is in front; the pictures belong to `mybar_compose::reel`.
 use crate::state::*;
 use crate::ui::*;
-use smooth_compose::painter::Shared;
-use smooth_compose::reel::Card;
-use smooth_core::i18n::tr;
-use smooth_core::{rect, Rect};
+use mybar_compose::painter::Shared;
+use mybar_compose::reel::Card;
+use mybar_core::i18n::tr;
+use mybar_core::{rect, Rect};
 
 const PAD: f32 = 16.0;
 const NAME: f32 = 42.0;
@@ -145,10 +145,10 @@ pub fn draw(ui: &mut Ui) {
 mod tests {
     use super::*;
     fn state(n: isize) -> State {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let look = mybar_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         for hwnd in 1..=n {
-            st.wins.push(smooth_platform::wins::Win { hwnd, title: "Files".into(), aumid: String::new(), exe: String::new(), pid: 1, minimized: hwnd % 2 == 0, monitor: 0 });
+            st.wins.push(mybar_platform::wins::Win { hwnd, title: "Files".into(), aumid: String::new(), exe: String::new(), pid: 1, minimized: hwnd % 2 == 0, monitor: 0 });
             st.switch.push(hwnd);
         }
         st

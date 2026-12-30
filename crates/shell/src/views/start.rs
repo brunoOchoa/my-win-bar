@@ -1,9 +1,9 @@
 //! Start and search are one panel: typing turns the first into the second.
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::i18n::tr;
-use smooth_core::search::Scope;
-use smooth_core::{rect, Rect};
+use mybar_core::i18n::tr;
+use mybar_core::search::Scope;
+use mybar_core::{rect, Rect};
 
 use super::{BUTTON, GAP, INSET, PAD};
 /// The field to type in.
@@ -27,7 +27,7 @@ pub fn pinned(st: &State) -> Vec<String> {
     }
 }
 /// The apps listed below the pins.
-fn listed(st: &State) -> &[smooth_platform::apps::App] {
+fn listed(st: &State) -> &[mybar_platform::apps::App] {
     if st.cfg.search.all_apps {
         &st.apps
     } else {

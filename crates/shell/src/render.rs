@@ -1,26 +1,26 @@
-//! Draws any view into a file, without touching the screen: `smooth --render home out.png`.
+//! Draws any view into a file, without touching the screen: `myBar --render home out.png`.
 //! Used to look at the interface while working on it, and for the pictures in the docs.
 use crate::state::*;
 use crate::ui::*;
 use crate::{layout, views};
-use smooth_compose::{Bitmap, Gfx, Painter};
-use smooth_core::agents::{Agent, Phase};
-use smooth_core::color::{rgb, Color, Palette, Skin};
-use smooth_core::config::{Agents, Config, Island, Theme};
-use smooth_core::date::Date;
-use smooth_core::edit::TextBox;
-use smooth_core::feeds::{Sky, Town, Weather};
-use smooth_core::i18n::tr;
-use smooth_core::ics::Event;
-use smooth_core::release::{Note, Release, Version};
-use smooth_core::removal::{Entry, Remove};
-use smooth_core::stash::{Picture, Sort, StashKind};
-use smooth_core::store::{OwnEvent, Todo};
-use smooth_core::tasks::Task;
-use smooth_core::usage::{Plan, Window};
-use smooth_core::{rect, Rect};
-use smooth_platform as os;
-use smooth_platform::image::Pixels;
+use mybar_compose::{Bitmap, Gfx, Painter};
+use mybar_core::agents::{Agent, Phase};
+use mybar_core::color::{rgb, Color, Palette, Skin};
+use mybar_core::config::{Agents, Config, Island, Theme};
+use mybar_core::date::Date;
+use mybar_core::edit::TextBox;
+use mybar_core::feeds::{Sky, Town, Weather};
+use mybar_core::i18n::tr;
+use mybar_core::ics::Event;
+use mybar_core::release::{Note, Release, Version};
+use mybar_core::removal::{Entry, Remove};
+use mybar_core::stash::{Picture, Sort, StashKind};
+use mybar_core::store::{OwnEvent, Todo};
+use mybar_core::tasks::Task;
+use mybar_core::usage::{Plan, Window};
+use mybar_core::{rect, Rect};
+use mybar_platform as os;
+use mybar_platform::image::Pixels;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -35,9 +35,9 @@ pub fn run(args: &[String]) -> Result<()> {
         let _queue = CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })?;
         let has = |f: &str| args.iter().any(|a| a == f);
         let val = |f: &str| args.iter().find_map(|a| a.strip_prefix(f)?.strip_prefix('='));
-        smooth_core::i18n::set_language(args.iter().find(|a| smooth_core::i18n::find(a).is_some()).map_or("en", |a| a.as_str()));
+        mybar_core::i18n::set_language(args.iter().find(|a| mybar_core::i18n::find(a).is_some()).map_or("en", |a| a.as_str()));
         let gfx = Gfx::new()?;
-        gfx.shared.set_locale(smooth_core::i18n::tag());
+        gfx.shared.set_locale(mybar_core::i18n::tag());
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let skin = if has("light") {
             Skin::Light
@@ -52,13 +52,13 @@ pub fn run(args: &[String]) -> Result<()> {
         let name = args.first().map_or("bar", |s| s.as_str());
         let cover = |st: &mut State| {
             if let Some(p) = val("cover").and_then(|p| os::image::load(p, 640).ok()) {
-                let tint = smooth_core::color::accent(&p.rgba());
+                let tint = mybar_core::color::accent(&p.rgba());
                 st.cover = Some((Arc::new(p.clone()), Bitmap::new(p.w, p.h, p.bgra), tint));
             }
         };
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
-            let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && *a != "black" && smooth_core::i18n::find(a).is_none() && !a.contains('=')).collect();
+            let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && *a != "black" && mybar_core::i18n::find(a).is_none() && !a.contains('=')).collect();
             // Sharp enough to be seen from up close.
             crate::icons::SIZE.store(256, std::sync::atomic::Ordering::Relaxed);
             let picture = |f: &str| val(f).and_then(|p| os::image::load(p, 512).ok()).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -66,7 +66,7 @@ pub fn run(args: &[String]) -> Result<()> {
             icons.insert(format!("{}{}", crate::icons::FACE, val("face").unwrap_or("")), picture("face"));
             let staged = || {
                 let mut st = demo(skin, None, val("accent").and_then(Color::parse));
-                st.notes[0].face = val("face").map(|f| smooth_core::toast::Face { path: f.into(), round: true });
+                st.notes[0].face = val("face").map(|f| mybar_core::toast::Face { path: f.into(), round: true });
                 cover(&mut st);
                 st
             };
@@ -109,7 +109,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
             }
             if name == "bar-news" {
-                let n = smooth_core::trail::News::Committed("6a5bfe8".into());
+                let n = mybar_core::trail::News::Committed("6a5bfe8".into());
                 let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
                 st.flash = Some(crate::views::steps::Flash { session: "b".into(), title: "harbour".into(), line: crate::views::steps::news(&n), until });
             }
@@ -136,8 +136,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 option("Paint more", "Goes on with the benches, nothing is sent"),
                 option("Another blue", "Shows three lighter ones first"),
             ];
-            let mut n = smooth_core::claude::read(r#"{"hook_event_name":"Stop","session_id":"a","cwd":"/harbour"}"#)?;
-            n.leave(smooth_core::claude::Question { text: "How does the pier look?".into(), options, many: false });
+            let mut n = mybar_core::claude::read(r#"{"hook_event_name":"Stop","session_id":"a","cwd":"/harbour"}"#)?;
+            n.leave(mybar_core::claude::Question { text: "How does the pier look?".into(), options, many: false });
             n.name = "Colours of the pier".into();
             let s = &mut st.sessions[0];
             (s.phase, s.text, s.ask, s.next) = (n.phase, n.text.clone(), None, n.next.clone());
@@ -151,8 +151,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "sessions" | "sessions-ask" => {
             if name == "sessions-ask" {
                 let options = ["Harbour blue", "Something lighter"].map(|o| (o.to_string(), "As on the old photos".to_string())).to_vec();
-                let q = smooth_core::claude::Question { text: "Which blue should the railing have, now that the pier is being painted?".into(), options, many: false };
-                st.sessions[0].ask = Some(smooth_core::claude::Ask { key: "1".into(), tool: "AskUserQuestion".into(), what: String::new(), most: 1, questions: vec![q] });
+                let q = mybar_core::claude::Question { text: "Which blue should the railing have, now that the pier is being painted?".into(), options, many: false };
+                st.sessions[0].ask = Some(mybar_core::claude::Ask { key: "1".into(), tool: "AskUserQuestion".into(), what: String::new(), most: 1, questions: vec![q] });
                 st.accounts.truncate(1);
             }
             st.apps.push(os::apps::App { id: "Claude".into(), name: "Claude".into(), ..Default::default() });
@@ -164,7 +164,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "ask" | "ask-long" | "ask-panel" => {
             let what = if name == "ask-long" { "cargo test --workspace --all-features ".repeat(9) } else { "npm run build -- --out pier\ngit push origin harbour-lights".into() };
-            let ask = Some(smooth_core::claude::Ask { key: "1".into(), tool: "Bash".into(), what, most: 1, questions: vec![] });
+            let ask = Some(mybar_core::claude::Ask { key: "1".into(), tool: "Bash".into(), what, most: 1, questions: vec![] });
             let s = &mut st.sessions[0];
             (s.ask, s.phase) = (ask.clone(), Phase::Approval);
             if name == "ask-panel" {
@@ -172,7 +172,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             } else {
                 let mut note = st.notes[0].clone();
                 (note.id, note.title, note.aumid) = (0, "Colours of the pier".into(), String::new());
-                let news = smooth_core::claude::News {
+                let news = mybar_core::claude::News {
                     session: "a".into(),
                     phase: Phase::Approval,
                     project: String::new(),
@@ -193,7 +193,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
         }
         "told" | "told-ask" | "told-pick" | "told-many" => {
-            let ask = (name == "told-ask").then(|| smooth_core::claude::Ask {
+            let ask = (name == "told-ask").then(|| mybar_core::claude::Ask {
                 key: "1".into(),
                 tool: "Bash".into(),
                 what: "npm run build -- --out pier\ngit push origin harbour-lights".into(),
@@ -202,20 +202,20 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             });
             let option = |l: &str, d: &str| (l.to_string(), d.to_string());
             let options = vec![option("Harbour blue", "As on the old photos"), option("Something lighter", "Easier to see at dusk"), option("Leave it as it is", "")];
-            let question = |many| smooth_core::claude::Question { text: "Which blue should the railing have, now that the pier is being painted?".into(), options: options.clone(), many };
+            let question = |many| mybar_core::claude::Question { text: "Which blue should the railing have, now that the pier is being painted?".into(), options: options.clone(), many };
             let ask = match name {
                 "told-pick" => Some(vec![question(false)]),
                 "told-many" => Some(vec![question(false), question(true)]),
                 _ => None,
             }
-            .map(|questions| smooth_core::claude::Ask { key: "1".into(), tool: "AskUserQuestion".into(), what: String::new(), most: 1, questions })
+            .map(|questions| mybar_core::claude::Ask { key: "1".into(), tool: "AskUserQuestion".into(), what: String::new(), most: 1, questions })
             .or(ask);
             if name == "told-many" {
-                st.picks = Some(smooth_core::claude::Picks { key: "1".into(), at: 1, chosen: vec![vec![0], vec![0, 1]] });
+                st.picks = Some(mybar_core::claude::Picks { key: "1".into(), at: 1, chosen: vec![vec![0], vec![0, 1]] });
             }
             let phase = if name == "told-ask" { Phase::Approval } else { Phase::Question };
             let full = "Which blue should the railing have?\n• Harbour blue, as on the old photos\n• Something lighter\n• Leave it as it is".into();
-            st.told = Some(smooth_core::claude::News {
+            st.told = Some(mybar_core::claude::News {
                 session: "a".into(),
                 phase,
                 project: "harbour".into(),
@@ -317,7 +317,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     t.app = "Spotify.exe".into();
                     st.spotify = os::spotify::State::On;
                     let cover = st.cover.as_ref().map(|c| c.0.clone());
-                    let song = |title: &str, artist: &str| os::spotify::Next { song: smooth_core::spotify::Song { title: title.into(), artist: artist.into(), cover: None }, cover: cover.clone() };
+                    let song = |title: &str, artist: &str| os::spotify::Next { song: mybar_core::spotify::Song { title: title.into(), artist: artist.into(), cover: None }, cover: cover.clone() };
                     st.follow(vec![
                         song("Low Tide", "The Quiet Hours"),
                         song("Paper Boats and Other Things We Sent Away", "Harbour Radio, Ada"),
@@ -365,8 +365,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             let room = if name == "desk-upright" { 2 } else { 0 };
             st.desk.room = room as isize + 1;
             let all: Vec<isize> = st.wins.iter().filter(|w| !w.minimized).map(|w| w.hwnd).take(4).collect();
-            let how = smooth_core::tile::Tiling::options(all.len(), room == 2)[0];
-            let mut at: Vec<_> = how.slots(all.len(), room == 2).into_iter().map(|s| smooth_core::tile::place(s, area[room], 8.0)).collect();
+            let how = mybar_core::tile::Tiling::options(all.len(), room == 2)[0];
+            let mut at: Vec<_> = how.slots(all.len(), room == 2).into_iter().map(|s| mybar_core::tile::place(s, area[room], 8.0)).collect();
             if name == "desk-messy" {
                 at = [(1280.0, 60.0, 1180.0, 830.0), (330.0, 320.0, 1330.0, 950.0), (920.0, 430.0, 1130.0, 860.0), (100.0, 70.0, 1280.0, 890.0)].map(|r| rect(r.0, r.1, r.2, r.3)).to_vec();
             } else {
@@ -431,8 +431,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-teams" => {
-            st.presences = smooth_core::presence::Presence::ALL.into();
-            What::Menu(Menu::App(smooth_platform::apps::TEAMS.into()))
+            st.presences = mybar_core::presence::Presence::ALL.into();
+            What::Menu(Menu::App(mybar_platform::apps::TEAMS.into()))
         }
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
@@ -612,7 +612,7 @@ fn new_version(newer: bool) -> Update {
     let item = |t: &str| Note::Item(t.into());
     let notes = vec![
         Note::Head("New".into()),
-        item("Smooth updates itself: the pill tells when there is a new version, one click brings it."),
+        item("myBar updates itself: the pill tells when there is a new version, one click brings it."),
         item("Windows can be moved to another screen by dragging their preview."),
         Note::Head("Better".into()),
         item("Alt+Tab lays windows out wider than tall."),
@@ -635,7 +635,7 @@ fn glass(p: &mut Painter, st: &State, what: &What, r: Rect) {
     }
     p.fill_gradient(r, radius, &pal.tint, false);
     let (w, h) = (r.w as u32, r.h as u32);
-    let light = Bitmap::new(w, h, smooth_compose::glass::gloss_pixels((w, h), radius.min(r.h / 2.0), 1.0, pal.gloss));
+    let light = Bitmap::new(w, h, mybar_compose::glass::gloss_pixels((w, h), radius.min(r.h / 2.0), 1.0, pal.gloss));
     p.image(&light, r, 0.0, 1.0);
     p.stroke_gradient(r, radius, 1.0, &pal.rim);
 }
@@ -783,7 +783,7 @@ fn demo(skin: Skin, wall: Option<&str>, accent: Option<Color>) -> State {
                 st.cfg.bar.order.retain(|i| *i != Island::Wallpaper);
             }
             None => {
-                st.accent = smooth_core::color::accent(&p.rgba()).unwrap_or(st.accent);
+                st.accent = mybar_core::color::accent(&p.rgba()).unwrap_or(st.accent);
                 p.blur(9);
             }
         }
@@ -837,7 +837,7 @@ fn demo(skin: Skin, wall: Option<&str>, accent: Option<Color>) -> State {
         }
     }
     let cover = Arc::new(Pixels { w: 96, h: 96, bgra: cover });
-    let tint = smooth_core::color::accent(&cover.rgba());
+    let tint = mybar_core::color::accent(&cover.rgba());
     st.cover = Some((cover.clone(), Bitmap::new(96, 96, cover.bgra.clone()), tint));
     st.track = Some(os::media::Track {
         app: "MSEdge".into(),
@@ -938,7 +938,7 @@ fn demo(skin: Skin, wall: Option<&str>, accent: Option<Color>) -> State {
         plan("claude", "Claude", "Claude", vec![win("", 58.0, 7200, 18000), win("", 34.0, 4 * 86400, 7 * 86400)], 0),
         plan("codex", "Codex", "Codex", vec![win("", 81.0, 9000, 18000), win("", 61.0, 2 * 86400, 7 * 86400)], 4000),
     ];
-    let session = |id: &str, name: &str, phase, text: &str, ago| smooth_core::claude::Session {
+    let session = |id: &str, name: &str, phase, text: &str, ago| mybar_core::claude::Session {
         visited: false,
         id: id.into(),
         name: name.into(),
@@ -974,8 +974,8 @@ fn demo(skin: Skin, wall: Option<&str>, accent: Option<Color>) -> State {
     st
 }
 /// A turn that has been going on for a while.
-fn trail(utc: i64) -> smooth_core::trail::Trail {
-    let mut t = smooth_core::trail::Trail::default();
+fn trail(utc: i64) -> mybar_core::trail::Trail {
+    let mut t = mybar_core::trail::Trail::default();
     let line = |id: usize, name: &str, input: &str, ago: i64| {
         let at = utc - ago;
         let mut l = format!(r#"{{"type":"assistant","timestamp":{at},"message":{{"content":[{{"type":"tool_use","id":"{id}","name":"{name}","input":{input}}}]}}}}"#);

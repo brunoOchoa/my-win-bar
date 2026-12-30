@@ -29,10 +29,10 @@ jobs:
           grep -q '[^[:space:]]' notes.md
       - run: rustup update stable --no-self-update && rustup default stable
       - run: cargo test --workspace --locked
-      - run: cargo build --release --locked -p smooth-shell
+      - run: cargo build --release --locked -p mybar-shell
       - name: It says what it should
-        run: test "$(target/release/smooth.exe --version | tr -d '\r')" = "Smooth ${TAG#v}"
-      - run: mkdir out && cp target/release/smooth.exe notes.md out && cd out && sha256sum -t smooth.exe > SHA256SUMS.txt
+        run: test "$(target/release/myBar.exe --version | tr -d '\r')" = "myBar ${TAG#v}"
+      - run: mkdir out && cp target/release/myBar.exe notes.md out && cd out && sha256sum -t myBar.exe > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: release
@@ -63,6 +63,6 @@ jobs:
       - name: Attest build provenance
         uses: actions/attest@v4
         with:
-          subject-path: out/smooth.exe
+          subject-path: out/myBar.exe
       # Running copies look for a file of this name, and compare it with the sum GitHub keeps.
-      - run: gh release create "$TAG" out/smooth.exe out/SHA256SUMS.txt --verify-tag --title "Smooth ${TAG#v}" --notes-file out/notes.md
+      - run: gh release create "$TAG" out/myBar.exe out/SHA256SUMS.txt --verify-tag --title "myBar ${TAG#v}" --notes-file out/notes.md

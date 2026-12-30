@@ -43,6 +43,68 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
+name = "mybar-compose"
+version = "0.6.0"
+dependencies = [
+ "mybar-goo",
+ "mybar-motion",
+ "mybar-shapes",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+]
+
+[[package]]
+name = "mybar-core"
+version = "0.6.0"
+dependencies = [
+ "mybar-shapes",
+ "serde",
+ "serde_json",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
+name = "mybar-goo"
+version = "0.6.0"
+
+[[package]]
+name = "mybar-motion"
+version = "0.6.0"
+
+[[package]]
+name = "mybar-platform"
+version = "0.6.0"
+dependencies = [
+ "mybar-core",
+ "windows",
+ "windows-collections",
+ "windows-core",
+]
+
+[[package]]
+name = "mybar-shapes"
+version = "0.6.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "mybar-shell"
+version = "0.6.0"
+dependencies = [
+ "mybar-compose",
+ "mybar-core",
+ "mybar-motion",
+ "mybar-platform",
+ "serde_json",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "winresource",
+]
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -112,68 +174,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
 dependencies = [
  "serde_core",
-]
-
-[[package]]
-name = "smooth-compose"
-version = "0.6.0"
-dependencies = [
- "smooth-goo",
- "smooth-motion",
- "smooth-shapes",
- "windows",
- "windows-core",
- "windows-numerics",
-]
-
-[[package]]
-name = "smooth-core"
-version = "0.6.0"
-dependencies = [
- "serde",
- "serde_json",
- "smooth-shapes",
- "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "smooth-goo"
-version = "0.6.0"
-
-[[package]]
-name = "smooth-motion"
-version = "0.6.0"
-
-[[package]]
-name = "smooth-platform"
-version = "0.6.0"
-dependencies = [
- "smooth-core",
- "windows",
- "windows-collections",
- "windows-core",
-]
-
-[[package]]
-name = "smooth-shapes"
-version = "0.6.0"
-dependencies = [
- "serde",
-]
-
-[[package]]
-name = "smooth-shell"
-version = "0.6.0"
-dependencies = [
- "serde_json",
- "smooth-compose",
- "smooth-core",
- "smooth-motion",
- "smooth-platform",
- "windows",
- "windows-core",
- "windows-numerics",
- "winresource",
 ]
 
 [[package]]
